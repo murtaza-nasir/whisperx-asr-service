@@ -398,13 +398,13 @@ Status is one of:
 | Status | Meaning |
 |---|---|
 | `queued` | Accepted, waiting for room in the pipeline. |
-| `running` | In a stage. |
+| `running` | Admitted to the pipeline: in a stage, or waiting for a stage that is working on another file. |
 | `done` | The result is ready. |
 | `error` | The run failed; `error` says why. |
 | `cancelled` | Cancelled through `DELETE`. |
 | `interrupted` | The service restarted while the job was in flight. Submit it again. |
 
-`progress.stage` is the stage now running (`whisper`, `align`, `diarize`, or `pipeline` with the replicate strategy) and is exact. `progress.fraction` is an estimate from the stage weights and the measured throughput, which is why `fraction_estimated` is reported beside it. It reads `1.0` with `fraction_estimated` false once the job is done.
+`progress.stage` is the stage the job was last sent to (`whisper`, `align`, `diarize`, or `pipeline` with the replicate strategy). A stage replica works on one file at a time, so while it is busy with another file, the job waits there and still reports that stage; with several jobs at once, more than one of them can report the same stage. For a job that is alone in the pipeline, it is the stage now working on it. `progress.fraction` is an estimate from the stage weights and the measured throughput, which is why `fraction_estimated` is reported beside it. It reads `1.0` with `fraction_estimated` false once the job is done.
 
 `poll_after_seconds` is a suggested wait, and the same number is sent as `Retry-After` while a job is unfinished.
 
@@ -1568,6 +1568,7 @@ For issues and questions:
 - **What limits concurrency is described:** a new section, "How Many Files Are Transcribed at Once", gives the three limits that apply in turn and states that the calls of a stage replica are run one at a time, so that two files are transcribed at once only with more replicas of the stage, not with a larger batch size or a higher `STAGE_MAX_ONGOING_REQUESTS`.
 - **The per-stage batch settings are described correctly:** `WHISPER_BATCH_SIZE`, `ALIGN_BATCH_SIZE` and `DIARIZE_BATCH_SIZE` were documented as batch sizes to tune for VRAM. With them, requests are grouped on a stage's queue; they are capped by `STAGE_MAX_ONGOING_REQUESTS`, and VRAM use is not affected. A larger `BATCH_SIZE`, whisper's batch size within one file, uses more VRAM and is faster, and the tuning guidance now refers to it.
 - `STAGE_MAX_ONGOING_REQUESTS` is described as a queue depth per replica.
+- The job status `running` and `progress.stage` are described as what they report: a job admitted to the pipeline, and the stage it was last sent to, where it may wait while the stage works on another file. The 0.5.0 text described the stage as the one now running.
 - `BATCH_WAIT_TIMEOUT`, `DIARIZE_BATCH_WAIT_TIMEOUT`, `WATCHDOG_STOP_TIMEOUT_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS` and `EXTERNAL_ASR_TIMEOUT_SECONDS` are listed with the other settings, and the admission queue settings are marked as applying only with `MAX_INFLIGHT_AUDIO_SECONDS` set. `MAX_QUEUE_SIZE` is described as a value reported in `/queue-metrics`, and the admission settings as the way to limit the queue.
 - The claim that Ray Serve mode performs cross-request batching is removed from the README and the Docker Hub description, since a group of requests is run one at a time.
 
