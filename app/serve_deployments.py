@@ -122,14 +122,12 @@ class _StageWorker:
         # One long-lived thread per replica. torch's CPU thread count is a
         # per-thread setting; the worker starts with the count of the
         # replica's event-loop thread, where stage work ran before, so CPU
-        # stages keep their speed.
+        # stages keep their speed. Together with the lock in _run_blocking,
+        # this runs a replica's calls one at a time; concurrency across
+        # requests comes from running more replicas of the stage.
         if self._executor is None:
             threads = torch.get_num_threads()
             logger.info(f"{self._name} stage: worker thread with {threads} torch threads")
-            # One long-lived thread per replica, so that the torch thread
-            # count set here applies to every call (torch thread settings are
-            # per thread).  Calls are therefore run one at a time; concurrency
-            # across requests comes from running more replicas of the stage.
             self._executor = ThreadPoolExecutor(
                 max_workers=1, thread_name_prefix=f"{self._name}-stage",
                 initializer=torch.set_num_threads, initargs=(threads,),

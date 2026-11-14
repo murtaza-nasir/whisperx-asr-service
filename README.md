@@ -841,9 +841,12 @@ In the split strategy, the real concurrency is therefore the depth of the pipeli
 # Two files transcribed at once, on a GPU with room for two copies of the
 # whisper model next to the alignment and diarization models
 PIPELINE_STRATEGY=split
-WHISPER_NUM_REPLICAS=2  WHISPER_GPU_FRACTION=0.25
-ALIGN_NUM_REPLICAS=1    ALIGN_GPU_FRACTION=0.3
-DIARIZE_NUM_REPLICAS=1  DIARIZE_GPU_FRACTION=0.2
+WHISPER_NUM_REPLICAS=2
+WHISPER_GPU_FRACTION=0.25
+ALIGN_NUM_REPLICAS=1
+ALIGN_GPU_FRACTION=0.3
+DIARIZE_NUM_REPLICAS=1
+DIARIZE_GPU_FRACTION=0.2
 ```
 
 In the replicate strategy, a whole pipeline is run in each replica, so the number of files in progress is the number of replicas, which is normally the number of GPUs.
@@ -908,9 +911,12 @@ DIARIZE_GPU_FRACTION=1.0
 # 4 GPUs, hybrid: 2 Whisper + 1 Align + 1 Diarize
 SERVE_MODE=ray
 PIPELINE_STRATEGY=split
-WHISPER_NUM_REPLICAS=2  WHISPER_GPU_FRACTION=1.0
-ALIGN_NUM_REPLICAS=1    ALIGN_GPU_FRACTION=1.0
-DIARIZE_NUM_REPLICAS=1  DIARIZE_GPU_FRACTION=1.0
+WHISPER_NUM_REPLICAS=2
+WHISPER_GPU_FRACTION=1.0
+ALIGN_NUM_REPLICAS=1
+ALIGN_GPU_FRACTION=1.0
+DIARIZE_NUM_REPLICAS=1
+DIARIZE_GPU_FRACTION=1.0
 ```
 
 When running in Ray mode, the Ray Dashboard is available at `http://localhost:8265` on the Docker host for monitoring deployments, replicas, and request metrics.
@@ -1122,6 +1128,10 @@ EXTERNAL_ASR_MODEL=whisper-1
 # default; or "chat" for audio-input
 # EXTERNAL_ASR_MODE=transcriptions
                                      # chat models (OpenRouter, vLLM)
+# Audio is sent to the provider in pieces of this many seconds
+# EXTERNAL_ASR_CHUNK_SECONDS=300
+# Timeout of one request to the provider, in seconds
+# EXTERNAL_ASR_TIMEOUT_SECONDS=600
 ```
 
 How word timestamps are produced depends on the provider response.
@@ -1541,12 +1551,13 @@ For issues and questions:
 
 **Upgrade notes**
 
-- `BATCH_WAIT_TIMEOUT` now defaults to 0 instead of 0.1, and `DIARIZE_BATCH_WAIT_TIMEOUT` to the value of `BATCH_WAIT_TIMEOUT` instead of 0.2. In Ray Serve mode, a request that arrived at a stage on its own was held for that long in case a second one arrived: 0.1 s at transcription, 0.1 s at alignment when word timestamps or diarization are requested, and 0.2 s at diarization, so up to 0.4 s per request. A group of requests is run one request at a time, so the wait brought no gain in throughput. To restore the previous behaviour, set `BATCH_WAIT_TIMEOUT=0.1` and `DIARIZE_BATCH_WAIT_TIMEOUT=0.2`.
+- `BATCH_WAIT_TIMEOUT` now defaults to 0 instead of 0.1, and `DIARIZE_BATCH_WAIT_TIMEOUT` to the value of `BATCH_WAIT_TIMEOUT` instead of 0.2. In Ray Serve mode, a request that arrived at a stage on its own was held for that long in case a second one arrived: 0.1 s at transcription, 0.1 s at alignment when word timestamps are requested (the default), and 0.2 s at diarization, so up to 0.4 s per request. A group of requests is run one request at a time, so the wait brought no gain in throughput. To restore the previous behaviour, set `BATCH_WAIT_TIMEOUT=0.1` and `DIARIZE_BATCH_WAIT_TIMEOUT=0.2`.
 - No other behaviour changes, and no configuration changes are required.
 
 **Fixes**
 
-- **Settings missing from the Compose files:** the Compose files pass each setting through by name, and `WATCHDOG_STOP_TIMEOUT_SECONDS`, `DIARIZE_BATCH_WAIT_TIMEOUT`, `QWEN3_CHUNK_SECONDS` and `MAX_QUEUE_SIZE` were not listed, so a value for them in `.env` had no effect. They are now passed through, and a test fails when a setting read by the code is missing from either Compose file.
+- **Settings missing from the Compose files:** the Compose files pass each setting through by name, and `QWEN3_DEFAULT_CONTEXT`, `QWEN3_CHUNK_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS`, `EXTERNAL_ASR_TIMEOUT_SECONDS`, `WATCHDOG_STOP_TIMEOUT_SECONDS`, `DIARIZE_BATCH_WAIT_TIMEOUT` and `MAX_QUEUE_SIZE` were not listed, so a value for them in `.env` had no effect. They are now passed through, and a test fails when a setting read by the code or by `entrypoint.sh` is missing from either Compose file.
+- **Multi-GPU examples that failed when copied into `.env`:** the hybrid examples in the README and `.env.example` put two settings on one line. In `.env`, the second assignment became part of the first value, so `WHISPER_NUM_REPLICAS` was not a number and Ray Serve mode did not start. Each setting now has its own line.
 - **`DIARIZE_BATCH_WAIT_TIMEOUT` follows `BATCH_WAIT_TIMEOUT`:** it had its own default of 0.2, so with a lower `BATCH_WAIT_TIMEOUT`, requests were still held at diarization.
 
 **Documentation**
@@ -1554,7 +1565,7 @@ For issues and questions:
 - **What limits concurrency is described:** a new section, "How Many Files Are Transcribed at Once", gives the three limits that apply in turn and states that the calls of a stage replica are run one at a time, so that two files are transcribed at once only with more replicas of the stage, not with a larger batch size or a higher `STAGE_MAX_ONGOING_REQUESTS`.
 - **The per-stage batch settings are described correctly:** `WHISPER_BATCH_SIZE`, `ALIGN_BATCH_SIZE` and `DIARIZE_BATCH_SIZE` were documented as batch sizes to tune for VRAM. With them, requests are grouped on a stage's queue; they are capped by `STAGE_MAX_ONGOING_REQUESTS`, and VRAM use is not affected. A larger `BATCH_SIZE`, whisper's batch size within one file, uses more VRAM and is faster, and the tuning guidance now refers to it.
 - `STAGE_MAX_ONGOING_REQUESTS` is described as a queue depth per replica.
-- `BATCH_WAIT_TIMEOUT`, `DIARIZE_BATCH_WAIT_TIMEOUT` and `WATCHDOG_STOP_TIMEOUT_SECONDS` are listed with the other settings, and the admission queue settings are marked as applying only with `MAX_INFLIGHT_AUDIO_SECONDS` set. `MAX_QUEUE_SIZE` is described as what it is, a value reported in `/queue-metrics`; the queue is limited by the admission settings.
+- `BATCH_WAIT_TIMEOUT`, `DIARIZE_BATCH_WAIT_TIMEOUT`, `WATCHDOG_STOP_TIMEOUT_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS` and `EXTERNAL_ASR_TIMEOUT_SECONDS` are listed with the other settings, and the admission queue settings are marked as applying only with `MAX_INFLIGHT_AUDIO_SECONDS` set. `MAX_QUEUE_SIZE` is described as what it is, a value reported in `/queue-metrics`; the queue is limited by the admission settings.
 - The claim that Ray Serve mode performs cross-request batching is removed, since a group of requests is run one at a time.
 
 ### v0.5.0 (2026-11-13)
