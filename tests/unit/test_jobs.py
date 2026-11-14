@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+import app.audio_io as audio_io
 import app.jobs as jobs_mod
 from app.admission import AdmissionController, AdmissionRejected
 from app.audio_io import AudioDecodeError, UploadTooLarge
@@ -289,7 +290,7 @@ def test_a_job_in_flight_becomes_interrupted(tmp_path):
 
     second = jobs_mod.JobStore(root=str(tmp_path))
     stats = second.recover()
-    assert stats == {"recovered": 1, "interrupted": 1}
+    assert stats == {"recovered": 1, "interrupted": 1, "removed": 0}
     found = second.get(job.id)
     assert found.status == jobs_mod.INTERRUPTED
     assert found.error["code"] == "interrupted"
@@ -303,7 +304,7 @@ def test_a_finished_job_stays_fetchable(tmp_path):
     job.finish({"result": {"segments": [{"text": "kept"}]}, "speaker_embeddings": None})
 
     second = jobs_mod.JobStore(root=str(tmp_path))
-    assert second.recover() == {"recovered": 1, "interrupted": 0}
+    assert second.recover() == {"recovered": 1, "interrupted": 0, "removed": 0}
     found = second.get(job.id)
     assert found.status == jobs_mod.DONE
     assert found.load_result()["result"]["segments"][0]["text"] == "kept"
@@ -324,7 +325,7 @@ def test_unreadable_state_is_ignored(tmp_path):
     directory.mkdir()
     (directory / jobs_mod.STATE_NAME).write_text("{not json")
     store = jobs_mod.JobStore(root=str(tmp_path))
-    assert store.recover() == {"recovered": 0, "interrupted": 0}
+    assert store.recover() == {"recovered": 0, "interrupted": 0, "removed": 0}
 
 
 def test_directories_without_state_are_left_alone(tmp_path):
@@ -332,7 +333,7 @@ def test_directories_without_state_are_left_alone(tmp_path):
     directory.mkdir()
     (directory / "audio.s16").write_bytes(b"\x00\x00")
     store = jobs_mod.JobStore(root=str(tmp_path))
-    assert store.recover() == {"recovered": 0, "interrupted": 0}
+    assert store.recover() == {"recovered": 0, "interrupted": 0, "removed": 0}
     assert directory.exists()
 
 
@@ -510,3 +511,60 @@ def test_the_slot_helper_passes_the_overrides_through():
             assert c.inflight_requests == 1
         assert c.inflight_requests == 0
     run(scenario())
+
+
+# ----------------------------------------------------------------------
+# Restarts: the job store owns job directories
+# ----------------------------------------------------------------------
+def test_recovery_deletes_the_audio_of_an_interrupted_job(tmp_path):
+    first = jobs_mod.JobStore(root=str(tmp_path))
+    job = make_job(first, key="a")
+    pcm = os.path.join(job.dir, audio_io.PCM_NAME)
+    with open(pcm, "wb") as handle:
+        handle.write(b"\0" * 64000)
+    job.start()
+
+    second = jobs_mod.JobStore(root=str(tmp_path))
+    assert second.recover()["interrupted"] == 1
+    assert not os.path.exists(pcm)
+    assert os.path.isfile(os.path.join(job.dir, jobs_mod.STATE_NAME))
+    assert second.get(job.id).status == jobs_mod.INTERRUPTED
+
+
+def test_recovery_removes_expired_jobs(monkeypatch, tmp_path):
+    first = jobs_mod.JobStore(root=str(tmp_path))
+    job = make_job(first, key="a")
+    job.start()
+    job.finish({"result": {"segments": []}, "speaker_embeddings": None})
+    job.finished_at -= jobs_mod.result_ttl_seconds() + 1
+    job.save()
+
+    second = jobs_mod.JobStore(root=str(tmp_path))
+    assert second.recover() == {"recovered": 0, "interrupted": 0, "removed": 1}
+    assert not os.path.exists(job.dir)
+
+
+def test_old_unreadable_state_is_removed(tmp_path):
+    directory = tmp_path / "broken"
+    directory.mkdir()
+    (directory / jobs_mod.STATE_NAME).write_text("{not json")
+    old = time.time() - jobs_mod.result_ttl_seconds() - 60
+    os.utime(directory, (old, old))
+    store = jobs_mod.JobStore(root=str(tmp_path))
+    assert store.recover() == {"recovered": 0, "interrupted": 0, "removed": 1}
+    assert not directory.exists()
+
+
+def test_with_the_job_api_off_job_directories_are_removed(monkeypatch, tmp_path):
+    first = jobs_mod.JobStore(root=str(tmp_path))
+    job = make_job(first, key="a")
+    job.start()
+    job.finish({"result": {"segments": []}, "speaker_embeddings": None})
+    other = tmp_path / "a-synchronous-request"
+    other.mkdir()
+
+    monkeypatch.setenv("ASYNC_JOBS_ENABLED", "false")
+    second = jobs_mod.JobStore(root=str(tmp_path))
+    assert second.recover() == {"recovered": 0, "interrupted": 0, "removed": 1}
+    assert not os.path.exists(job.dir)
+    assert other.exists()  # not a job directory: left to the sweeps

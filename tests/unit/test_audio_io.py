@@ -237,3 +237,31 @@ def test_sweep_removes_old_job_dirs_and_leftover_uploads(tmp_path):
 def test_sweep_never_raises_on_missing_dirs(tmp_path):
     assert sweep(root=str(tmp_path / "nope"), max_age_seconds=0,
                  temp_dir=str(tmp_path / "nope2")) == {"job_dirs": 0, "temp_files": 0, "bytes": 0}
+
+
+@pytest.mark.parametrize("max_age", [0, 3600])
+def test_sweep_leaves_asynchronous_job_directories_alone(tmp_path, max_age):
+    """Their results outlive a restart; the job store removes them."""
+    from app.audio_io import JOB_STATE_NAME
+
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    job_dir = jobs / "0123456789abcdef0123456789abcdef"
+    job_dir.mkdir()
+    (job_dir / JOB_STATE_NAME).write_text("{}")
+    request_dir = jobs / "a-synchronous-request"
+    request_dir.mkdir()
+    old = time.time() - 7200
+    for path in (job_dir, request_dir):
+        os.utime(path, (old, old))
+
+    stats = sweep(root=str(jobs), max_age_seconds=max_age, temp_dir=None, now=time.time())
+    assert job_dir.exists()
+    assert not request_dir.exists()
+    assert stats["job_dirs"] == 1
+
+
+def test_the_state_file_name_is_shared():
+    import app.audio_io as audio_io
+    import app.jobs as jobs_mod
+    assert jobs_mod.STATE_NAME == audio_io.JOB_STATE_NAME == "job.json"

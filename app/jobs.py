@@ -53,7 +53,7 @@ INTERRUPTED = "interrupted"
 ACTIVE_STATUSES = (QUEUED, RUNNING)
 TERMINAL_STATUSES = (DONE, ERROR, CANCELLED, INTERRUPTED)
 
-STATE_NAME = "job.json"
+STATE_NAME = audio_io.JOB_STATE_NAME  # the sweeps in audio_io skip these dirs
 RESULT_NAME = "result.json"
 
 # Share of the total run spent in each stage, used for the progress estimate.
@@ -550,11 +550,18 @@ class JobStore:
     def recover(self) -> dict:
         """Read job dirs left by an earlier process.
 
+        Called at every start. The startup sweeps in audio_io leave job
+        directories alone, so this is the only place they are removed after
+        a restart.
+
         A job that was queued or running when the process stopped is reported
         as interrupted, so a client polling it is told what happened instead
-        of receiving 404. Finished jobs stay fetchable until their TTL.
+        of receiving 404, and its decoded audio is deleted. Finished jobs stay
+        fetchable until their TTL. With the job API turned off, every job
+        directory is removed, since none of them can be fetched.
         """
-        stats = {"recovered": 0, "interrupted": 0}
+        stats = {"recovered": 0, "interrupted": 0, "removed": 0}
+        enabled = async_jobs_enabled()
         try:
             entries = os.listdir(self.root)
         except OSError:
@@ -564,18 +571,37 @@ class JobStore:
             state_path = os.path.join(directory, STATE_NAME)
             if not os.path.isfile(state_path):
                 continue
+            if not enabled:
+                shutil.rmtree(directory, ignore_errors=True)
+                stats["removed"] += 1
+                continue
             try:
                 with open(state_path) as handle:
                     state = json.load(handle)
                 job = Job.from_state(state, directory, store=self)
             except (OSError, ValueError, KeyError) as exc:
-                logger.warning(f"Ignoring unreadable job state in {directory}: {exc}")
+                # Without a readable state there is no expiry time, so the
+                # directory's age stands in for it.
+                try:
+                    age = time.time() - os.lstat(directory).st_mtime
+                except OSError:
+                    age = 0
+                if age >= result_ttl_seconds():
+                    shutil.rmtree(directory, ignore_errors=True)
+                    stats["removed"] += 1
+                else:
+                    logger.warning(f"Ignoring unreadable job state in {directory}: {exc}")
                 continue
             if job.expired():
                 shutil.rmtree(directory, ignore_errors=True)
+                stats["removed"] += 1
                 continue
             if job.active:
                 job.mark_interrupted()
+                try:
+                    os.unlink(os.path.join(directory, audio_io.PCM_NAME))
+                except OSError:
+                    pass
                 stats["interrupted"] += 1
             elif job.status == DONE and not os.path.exists(job.result_path):
                 shutil.rmtree(directory, ignore_errors=True)
@@ -584,9 +610,10 @@ class JobStore:
             if job.dedupe_key and job.status == DONE:
                 self._by_key[job.dedupe_key] = job.id
             stats["recovered"] += 1
-        if stats["recovered"]:
+        if stats["recovered"] or stats["removed"]:
             logger.info(f"Recovered {stats['recovered']} job(s) from {self.root}, "
-                        f"{stats['interrupted']} marked interrupted")
+                        f"{stats['interrupted']} marked interrupted, "
+                        f"{stats['removed']} removed")
         return stats
 
 

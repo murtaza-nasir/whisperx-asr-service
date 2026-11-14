@@ -85,8 +85,9 @@ async def lifespan(app: FastAPI):
     prom_metrics.bind_admission(get_controller())
     os.makedirs(JOB_DIR, exist_ok=True)
     startup_sweep()
-    if jobs_mod.async_jobs_enabled():
-        get_jobs().recover()
+    # Every start: recovers jobs, or removes their directories when the job
+    # API is off. The sweeps leave job directories to the job store.
+    get_jobs().recover()
     preload_whisper_model("startup")
     yield
 

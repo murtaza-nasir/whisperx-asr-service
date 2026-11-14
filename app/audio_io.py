@@ -32,6 +32,10 @@ BYTES_PER_SECOND = SAMPLE_RATE * BYTES_PER_SAMPLE
 UPLOAD_CHUNK_BYTES = 1 << 20
 
 PCM_NAME = "audio.s16"
+# State file of an asynchronous job. A directory holding it belongs to the
+# job store (app.jobs), which keeps it until the result TTL passes; the
+# sweeps below leave it alone.
+JOB_STATE_NAME = "job.json"
 
 
 def _env_or_none(name: str) -> Optional[str]:
@@ -232,6 +236,10 @@ def sweep(root: Optional[str] = None, max_age_seconds: Optional[float] = None,
     it is 0) and, in `temp_dir`, old upload copies and multipart spool files
     (`tmp*` regular files) left behind by a crash.
 
+    Directories of asynchronous jobs (those holding JOB_STATE_NAME) are left
+    alone: their results outlive a restart, and the job store removes them
+    when their TTL passes (app.jobs.JobStore.recover and forget_expired).
+
     Returns counts and bytes freed. Never raises.
     """
     root = root or JOB_DIR
@@ -261,6 +269,8 @@ def sweep(root: Optional[str] = None, max_age_seconds: Optional[float] = None,
         entries = []
     for name in entries:
         path = os.path.join(root, name)
+        if os.path.isfile(os.path.join(path, JOB_STATE_NAME)):
+            continue
         if os.path.isdir(path) and not os.path.islink(path) and _old(path):
             stats["bytes"] += _size(path)
             shutil.rmtree(path, ignore_errors=True)

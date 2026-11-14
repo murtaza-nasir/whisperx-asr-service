@@ -191,10 +191,11 @@ class ASRIngress:
         os.makedirs(JOB_DIR, exist_ok=True)
         startup_sweep()
         # Asynchronous jobs. recover() reports jobs that were in flight when
-        # an earlier process stopped as interrupted instead of losing them.
+        # an earlier process stopped as interrupted instead of losing them,
+        # and removes job directories when the job API is off. It runs at
+        # every start because the sweeps leave job directories alone.
         self._jobs = JobManager(self._admission, self._execute_job)
-        if jobs_mod.async_jobs_enabled():
-            self._jobs.recover()
+        self._jobs.recover()
         try:
             if len([n for n in ray.nodes() if n.get("Alive")]) > 1:
                 logger.warning(

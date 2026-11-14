@@ -464,6 +464,8 @@ Admission control still governs the pipeline: a job waits for `MAX_INFLIGHT_AUDI
 
 `MAX_ASYNC_JOBS` also sets the disk the backlog can hold. Decoding happens at submit, so a queued job keeps its decoded audio, about 115 MB per hour of it, until the job ends. At the default of 16 jobs of 8 hours each, that is about 15 GB under `JOB_DIR`. A finished job keeps only its transcript and its state, which are small, until `JOB_RESULT_TTL_SECONDS` passes. `HEALTH_MIN_DISK_FREE_MB` makes `/health` report 503 before the directory fills.
 
+Jobs are kept across a restart of the container. A finished job stays fetchable until its TTL, and a job that was queued or running is reported as `interrupted`, with its decoded audio deleted. With the default `JOB_DIR` inside the container, jobs do not survive a recreate, such as `docker compose up` after pulling a new image. To keep them across a recreate, point `JOB_DIR` at a volume. With `ASYNC_JOBS_ENABLED=false`, job directories are removed at start.
+
 **Detecting the surface**
 
 `/health` and `/` report what this build offers:
@@ -960,7 +962,7 @@ docker compose -f docker-compose.dev.yml -f docker-compose.dev.local.yml up -d
 
 ### Long Files, Overload and Self-Healing
 
-Each request gets a working directory under `JOB_DIR`. The upload is copied there in 1 MB chunks, and `MAX_FILE_SIZE_MB` is checked during the copy (and from the `Content-Length` header, before the body is read). The file is then decoded once, in a background ffmpeg process, to 16 kHz mono 16-bit PCM. Each pipeline stage reads that file; the samples are identical to `whisperx.load_audio()` on the original upload. In Ray Serve mode, the audio therefore never enters the Ray object store, and the size of `/dev/shm` no longer limits how much audio can be in progress. The directory is removed when the request ends, also after errors and client disconnects. Directories and temp uploads left over from a crash are removed at container start.
+Each request gets a working directory under `JOB_DIR`. The upload is copied there in 1 MB chunks, and `MAX_FILE_SIZE_MB` is checked during the copy (and from the `Content-Length` header, before the body is read). The file is then decoded once, in a background ffmpeg process, to 16 kHz mono 16-bit PCM. Each pipeline stage reads that file; the samples are identical to `whisperx.load_audio()` on the original upload. In Ray Serve mode, the audio therefore never enters the Ray object store, and the size of `/dev/shm` no longer limits how much audio can be in progress. The directory is removed when the request ends, also after errors and client disconnects. Directories and temp uploads left over from a crash are removed at container start, except the directories of asynchronous jobs, which are kept until their TTL (see "Asynchronous Jobs").
 
 #### Admission Control
 
@@ -1552,10 +1554,11 @@ For issues and questions:
 **Upgrade notes**
 
 - `BATCH_WAIT_TIMEOUT` now defaults to 0 instead of 0.1, and `DIARIZE_BATCH_WAIT_TIMEOUT` to the value of `BATCH_WAIT_TIMEOUT` instead of 0.2. In Ray Serve mode, a request that arrived at a stage on its own was held for that long in case a second one arrived: 0.1 s at transcription, 0.1 s at alignment when word timestamps are requested (the default), and 0.2 s at diarization, so up to 0.4 s per request. A group of requests is run one request at a time, so the wait brought no gain in throughput. To restore the previous behaviour, set `BATCH_WAIT_TIMEOUT=0.1` and `DIARIZE_BATCH_WAIT_TIMEOUT=0.2`.
-- No other behaviour changes, and no configuration changes are required.
+- Asynchronous jobs are now kept across a container restart, as the 0.5.0 notes described; see "Fixes". No configuration changes are required.
 
 **Fixes**
 
+- **Asynchronous jobs are kept across a restart:** at container start, every directory under `JOB_DIR` was removed, including those of asynchronous jobs, so after a restart a finished job and its transcript answered 404 and a job that was in flight was not reported as `interrupted`. Job directories are now left to the job store, which keeps a finished job until `JOB_RESULT_TTL_SECONDS` passes and reports a job that was in flight as `interrupted`. The decoded audio of an interrupted job is deleted at start. With the default `JOB_DIR` inside the container, jobs are kept across a restart but not across a recreate; see "Asynchronous Jobs".
 - **Settings missing from the Compose files:** the Compose files pass each setting through by name, and `QWEN3_DEFAULT_CONTEXT`, `QWEN3_CHUNK_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS`, `EXTERNAL_ASR_TIMEOUT_SECONDS`, `WATCHDOG_STOP_TIMEOUT_SECONDS`, `DIARIZE_BATCH_WAIT_TIMEOUT` and `MAX_QUEUE_SIZE` were not listed, so a value for them in `.env` had no effect. They are now passed through, and a test fails when a setting read by the code or by `entrypoint.sh` is missing from either Compose file.
 - **Multi-GPU examples that failed when copied into `.env`:** the hybrid examples in the README and `.env.example` put two settings on one line. In `.env`, the second assignment became part of the first value, so `WHISPER_NUM_REPLICAS` was not a number and Ray Serve mode did not start. Each setting now has its own line.
 - **`DIARIZE_BATCH_WAIT_TIMEOUT` follows `BATCH_WAIT_TIMEOUT`:** it had its own default of 0.2, so with a lower `BATCH_WAIT_TIMEOUT`, requests were still held at diarization.
@@ -1565,7 +1568,7 @@ For issues and questions:
 - **What limits concurrency is described:** a new section, "How Many Files Are Transcribed at Once", gives the three limits that apply in turn and states that the calls of a stage replica are run one at a time, so that two files are transcribed at once only with more replicas of the stage, not with a larger batch size or a higher `STAGE_MAX_ONGOING_REQUESTS`.
 - **The per-stage batch settings are described correctly:** `WHISPER_BATCH_SIZE`, `ALIGN_BATCH_SIZE` and `DIARIZE_BATCH_SIZE` were documented as batch sizes to tune for VRAM. With them, requests are grouped on a stage's queue; they are capped by `STAGE_MAX_ONGOING_REQUESTS`, and VRAM use is not affected. A larger `BATCH_SIZE`, whisper's batch size within one file, uses more VRAM and is faster, and the tuning guidance now refers to it.
 - `STAGE_MAX_ONGOING_REQUESTS` is described as a queue depth per replica.
-- `BATCH_WAIT_TIMEOUT`, `DIARIZE_BATCH_WAIT_TIMEOUT`, `WATCHDOG_STOP_TIMEOUT_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS` and `EXTERNAL_ASR_TIMEOUT_SECONDS` are listed with the other settings, and the admission queue settings are marked as applying only with `MAX_INFLIGHT_AUDIO_SECONDS` set. `MAX_QUEUE_SIZE` is described as what it is, a value reported in `/queue-metrics`; the queue is limited by the admission settings.
+- `BATCH_WAIT_TIMEOUT`, `DIARIZE_BATCH_WAIT_TIMEOUT`, `WATCHDOG_STOP_TIMEOUT_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS` and `EXTERNAL_ASR_TIMEOUT_SECONDS` are listed with the other settings, and the admission queue settings are marked as applying only with `MAX_INFLIGHT_AUDIO_SECONDS` set. `MAX_QUEUE_SIZE` is described as a value reported in `/queue-metrics`, and the admission settings as the way to limit the queue.
 - The claim that Ray Serve mode performs cross-request batching is removed, since a group of requests is run one at a time.
 
 ### v0.5.0 (2026-11-13)
