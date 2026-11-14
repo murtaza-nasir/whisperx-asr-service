@@ -76,7 +76,18 @@ logger = logging.getLogger(__name__)
 WHISPER_BATCH_SIZE = int(os.getenv("WHISPER_BATCH_SIZE", "4"))
 ALIGN_BATCH_SIZE = int(os.getenv("ALIGN_BATCH_SIZE", "8"))
 DIARIZE_BATCH_SIZE = int(os.getenv("DIARIZE_BATCH_SIZE", "2"))
-BATCH_WAIT_TIMEOUT = float(os.getenv("BATCH_WAIT_TIMEOUT", "0.1"))
+# Seconds a stage waits for more requests before it runs the batch it has.
+#
+# The default is 0, which runs whatever has arrived without waiting.  A batch
+# is executed one item at a time (see `_StageWorker._run_items`), so collecting
+# a second request does not make the two run together; it only delays the
+# first one by this timeout at every stage it passes through.  The setting is
+# kept so that a nonzero wait is available if stage execution is ever made
+# parallel.
+BATCH_WAIT_TIMEOUT = float(os.getenv("BATCH_WAIT_TIMEOUT", "0"))
+DIARIZE_BATCH_WAIT_TIMEOUT = float(
+    os.getenv("DIARIZE_BATCH_WAIT_TIMEOUT") or BATCH_WAIT_TIMEOUT
+)
 
 # Replica counts -- per-stage overrides fall back to the shared default.
 _DEFAULT_REPLICAS = os.getenv("NUM_GPU_REPLICAS") or "1"
@@ -115,6 +126,10 @@ class _StageWorker:
         if self._executor is None:
             threads = torch.get_num_threads()
             logger.info(f"{self._name} stage: worker thread with {threads} torch threads")
+            # One long-lived thread per replica, so that the torch thread
+            # count set here applies to every call (torch thread settings are
+            # per thread).  Calls are therefore run one at a time; concurrency
+            # across requests comes from running more replicas of the stage.
             self._executor = ThreadPoolExecutor(
                 max_workers=1, thread_name_prefix=f"{self._name}-stage",
                 initializer=torch.set_num_threads, initargs=(threads,),
@@ -381,7 +396,7 @@ class DiarizeDeployment(_StageWorker):
 
     @serve.batch(
         max_batch_size=min(DIARIZE_BATCH_SIZE, STAGE_MAX_ONGOING_REQUESTS),
-        batch_wait_timeout_s=float(os.getenv("DIARIZE_BATCH_WAIT_TIMEOUT", "0.2")),
+        batch_wait_timeout_s=DIARIZE_BATCH_WAIT_TIMEOUT,
     )
     async def diarize_batch(
         self,
