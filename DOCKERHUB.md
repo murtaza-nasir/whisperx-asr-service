@@ -87,7 +87,7 @@ Common environment variables. Full reference is in the GitHub README.
 | `ALLOWED_MODELS` | unset (all) | Comma-separated models clients may request |
 | `MAX_LOADED_MODELS` | `0` (no limit) | Whisper models kept in memory at once |
 | `MAX_FILE_SIZE_MB` | `1000` | Reject larger uploads |
-| `SERVE_MODE` | `simple` | `simple` (uvicorn) or `ray` (Ray Serve with batching) |
+| `SERVE_MODE` | `simple` | `simple` (uvicorn) or `ray` (Ray Serve, for several GPUs or stage replicas) |
 | `MODEL_KEEP_ALIVE_SECONDS` | `0` (disabled) | Unload idle Whisper models after this many seconds |
 | `MODEL_EVICTION_INTERVAL_SECONDS` | `60` (floor 30) | Sweep cadence for the eviction daemon |
 | `ASYNC_JOBS_ENABLED` | `true` | Offer the `/jobs` API |

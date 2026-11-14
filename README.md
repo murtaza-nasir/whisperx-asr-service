@@ -1569,7 +1569,7 @@ For issues and questions:
 - **The per-stage batch settings are described correctly:** `WHISPER_BATCH_SIZE`, `ALIGN_BATCH_SIZE` and `DIARIZE_BATCH_SIZE` were documented as batch sizes to tune for VRAM. With them, requests are grouped on a stage's queue; they are capped by `STAGE_MAX_ONGOING_REQUESTS`, and VRAM use is not affected. A larger `BATCH_SIZE`, whisper's batch size within one file, uses more VRAM and is faster, and the tuning guidance now refers to it.
 - `STAGE_MAX_ONGOING_REQUESTS` is described as a queue depth per replica.
 - `BATCH_WAIT_TIMEOUT`, `DIARIZE_BATCH_WAIT_TIMEOUT`, `WATCHDOG_STOP_TIMEOUT_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS` and `EXTERNAL_ASR_TIMEOUT_SECONDS` are listed with the other settings, and the admission queue settings are marked as applying only with `MAX_INFLIGHT_AUDIO_SECONDS` set. `MAX_QUEUE_SIZE` is described as a value reported in `/queue-metrics`, and the admission settings as the way to limit the queue.
-- The claim that Ray Serve mode performs cross-request batching is removed, since a group of requests is run one at a time.
+- The claim that Ray Serve mode performs cross-request batching is removed from the README and the Docker Hub description, since a group of requests is run one at a time.
 
 ### v0.5.0 (2026-11-13)
 
