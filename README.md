@@ -822,7 +822,7 @@ Both strategies achieve similar throughput (~6.3-6.5x speedup on 4x RTX 3090 wit
 | **Configuration** | Simple (just set `NUM_GPU_REPLICAS`) | Complex (GPU fractions, per-stage replicas, bin-packing tuning) |
 | **Cross-GPU transfer** | None (audio stays on one GPU) | Yes (results move between stages) |
 | **Tail latency** | Higher variance | Lower and more consistent |
-| **Scaling** | Add a GPU, add a replica | Scale bottleneck stages independently (e.g. more Whisper replicas) |
+| **Scaling** | Add a GPU, add a replica | Scale the slowest stage independently, with its extra replicas on other GPUs |
 | **Files at once** | One per replica | One per stage replica, pipelined across the three stages |
 | **VRAM per GPU** | Must fit all 3 models | Each stage uses a fraction |
 | **Best for** | Most setups, multi-GPU throughput | Advanced tuning, heterogeneous stage scaling |
@@ -839,12 +839,14 @@ In the split strategy, the real concurrency is therefore the depth of the pipeli
 
 **To transcribe more than one file at a time, add replicas of that stage.** Neither a larger batch size nor a higher `STAGE_MAX_ONGOING_REQUESTS` has that effect. The batch size is capped and does not control parallelism, and `STAGE_MAX_ONGOING_REQUESTS` only sets how many requests may wait at a replica whose calls are still run one at a time. Each extra replica loads its own copy of the stage's model, so the number of replicas is limited by VRAM.
 
+Replicas on the same GPU share its compute. Two whisper replicas on one GPU transcribe two files at once, each at about half the speed, and the total time is not reduced. Throughput is raised by an extra replica on another GPU, and only for the stage that takes longest, which is not always transcription. The time of each call is logged in the replica logs as `CALL <method> OK <ms>`.
+
 ```bash
-# Two files transcribed at once, on a GPU with room for two copies of the
-# whisper model next to the alignment and diarization models
+# Two files transcribed at once, on two GPUs. A fraction above 0.5 keeps
+# the two whisper replicas on different GPUs.
 PIPELINE_STRATEGY=split
 WHISPER_NUM_REPLICAS=2
-WHISPER_GPU_FRACTION=0.25
+WHISPER_GPU_FRACTION=0.6
 ALIGN_NUM_REPLICAS=1
 ALIGN_GPU_FRACTION=0.3
 DIARIZE_NUM_REPLICAS=1
@@ -1565,7 +1567,7 @@ For issues and questions:
 
 **Documentation**
 
-- **What limits concurrency is described:** a new section, "How Many Files Are Transcribed at Once", gives the three limits that apply in turn and states that the calls of a stage replica are run one at a time, so that two files are transcribed at once only with more replicas of the stage, not with a larger batch size or a higher `STAGE_MAX_ONGOING_REQUESTS`.
+- **What limits concurrency is described:** a new section, "How Many Files Are Transcribed at Once", gives the three limits that apply in turn and states that the calls of a stage replica are run one at a time, so that two files are transcribed at once only with more replicas of the stage, not with a larger batch size or a higher `STAGE_MAX_ONGOING_REQUESTS`. Replicas on the same GPU share its compute, so a faster pipeline needs the extra replica on another GPU.
 - **The per-stage batch settings are described correctly:** `WHISPER_BATCH_SIZE`, `ALIGN_BATCH_SIZE` and `DIARIZE_BATCH_SIZE` were documented as batch sizes to tune for VRAM. With them, requests are grouped on a stage's queue; they are capped by `STAGE_MAX_ONGOING_REQUESTS`, and VRAM use is not affected. A larger `BATCH_SIZE`, whisper's batch size within one file, uses more VRAM and is faster, and the tuning guidance now refers to it.
 - `STAGE_MAX_ONGOING_REQUESTS` is described as a queue depth per replica.
 - The job status `running` and `progress.stage` are described as what they report: a job admitted to the pipeline, and the stage it was last sent to, where it may wait while the stage works on another file. The 0.5.0 text described the stage as the one now running.

@@ -331,8 +331,9 @@ Edit `.env` on the WhisperX service. `BATCH_SIZE` is whisper's batch size
 within one file: a larger value uses more VRAM and is faster. With the
 per-stage `WHISPER_BATCH_SIZE`, `ALIGN_BATCH_SIZE` and `DIARIZE_BATCH_SIZE`
 settings in Ray Serve mode, requests are grouped on a stage's queue, and VRAM
-use is not affected. To transcribe more than one file at a time, add replicas;
-see "How Many Files Are Transcribed at Once" in the README.
+use is not affected. To transcribe more than one file at a time, add replicas
+on another GPU (replicas on the same GPU share its compute); see "How Many
+Files Are Transcribed at Once" in the README.
 
 #### For High-End GPU (RTX 3080+, A100)
 ```bash
