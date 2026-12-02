@@ -96,3 +96,75 @@ def test_models_list_matches_what_is_accepted(client_for):
     client, _ = client_for(ALLOWED_MODELS="turbo")
     ids = [m["id"] for m in client.get("/v1/models").json()["data"]]
     assert ids == ["whisper-1", "large-v3", "turbo"]
+
+
+# --- Query parameters sent as multipart form fields (issue #42) ---------------
+
+import pytest as _pytest  # noqa: E402
+
+
+def _seen_kwargs(monkeypatch, main, seen):
+    """Record the keyword arguments the /asr pipeline call receives."""
+    original = main.run_pipeline
+
+    def recording(audio, model_name=None, **kwargs):
+        seen["kwargs"] = dict(kwargs, model_name=model_name)
+        return original(audio, model_name=model_name, **kwargs)
+
+    monkeypatch.setattr(main, "run_pipeline", recording)
+
+
+@_pytest.mark.parametrize("field", [
+    "task=translate", "language=en", "initial_prompt=context", "hotwords=Speakr",
+    "word_timestamps=false", "output_format=text", "output=text", "model=medium",
+    "num_speakers=2", "min_speakers=1", "max_speakers=3", "diarize=false",
+    "enable_diarization=false", "return_speaker_embeddings=true",
+])
+def test_asr_rejects_query_parameters_sent_as_form_fields(client_for, monkeypatch, field):
+    client, seen = client_for(PRELOAD_MODEL="large-v3")
+    import app.main as main
+    _seen_kwargs(monkeypatch, main, seen)
+    name, _, _value = field.partition("=")
+
+    r = client.post("/asr", files=_audio(), data={name: field.partition("=")[2]})
+
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert name in detail and "query" in detail
+    assert "kwargs" not in seen          # the pipeline never ran
+
+
+def test_asr_reports_every_misplaced_parameter(client_for):
+    client, _ = client_for(PRELOAD_MODEL="large-v3")
+    r = client.post("/asr", files=_audio(),
+                    data={"output_format": "text", "diarize": "false"})
+    assert r.status_code == 400
+    detail = r.json()["detail"]
+    assert "output_format" in detail and "diarize" in detail
+    assert "only audio_file" in detail.lower()
+
+
+def test_asr_accepts_query_parameters(client_for, monkeypatch):
+    client, seen = client_for(PRELOAD_MODEL="large-v3")
+    import app.main as main
+    _seen_kwargs(monkeypatch, main, seen)
+
+    r = client.post("/asr?output_format=text&diarize=false&word_timestamps=false",
+                    files=_audio())
+
+    assert r.status_code == 200, r.text
+    assert seen["kwargs"]["should_diarize"] is False
+    assert seen["kwargs"]["word_timestamps"] is False
+    assert isinstance(r.json()["text"], str)
+
+
+def test_asr_uses_query_value_when_name_is_also_in_form(client_for):
+    client, seen = client_for(PRELOAD_MODEL="large-v3")
+    r = client.post("/asr?model=medium", files=_audio(), data={"model": "large-v3"})
+    assert r.status_code == 200, r.text
+    assert seen["asr"] == "medium"
+
+
+def test_asr_accepts_audio_file_alone(client_for):
+    client, _ = client_for(PRELOAD_MODEL="large-v3")
+    assert client.post("/asr", files=_audio()).status_code == 200
