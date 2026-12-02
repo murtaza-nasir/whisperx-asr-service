@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI, File, UploadFile, Query, HTTPException, Header
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
 from app.version import __version__
@@ -542,9 +543,14 @@ async def queue_metrics():
 
 # Register OpenAI-compatible API routers
 # Import here to avoid circular imports (openai_compat imports from this module)
-from app.openai_compat import router as openai_router, models_router
+from app.openai_compat import (
+    router as openai_router,
+    models_router,
+    openai_validation_error_handler,
+)
 app.include_router(openai_router)
 app.include_router(models_router)
+app.add_exception_handler(RequestValidationError, openai_validation_error_handler)
 
 
 if __name__ == "__main__":
