@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.schemas import (
     ResponseFormat,
+    TimestampGranularity,
     TranscriptionWord,
     TranscriptionSegment,
     TranscriptionVerboseJsonResponse,
@@ -75,6 +76,56 @@ def create_openai_error(
         status_code=status_code,
         content=error_response.model_dump()
     )
+
+
+_TIMESTAMP_GRANULARITIES_PARAM = "timestamp_granularities[]"
+_ALLOWED_TIMESTAMP_GRANULARITIES = frozenset(g.value for g in TimestampGranularity)
+_ACCEPTED_TIMESTAMP_GRANULARITIES = ", ".join(sorted(_ALLOWED_TIMESTAMP_GRANULARITIES))
+
+
+def resolve_timestamp_granularities(
+    form_data,
+    response_format: ResponseFormat,
+) -> Union[List[str], JSONResponse]:
+    """Read and validate `timestamp_granularities[]` from a raw multipart form.
+
+    Shared by the simple-mode and the Ray Serve OpenAI endpoints so both
+    reject the same values. Returns the de-duplicated granularities, or the
+    400 response to send back. An absent field defaults to ["segment"] for
+    `verbose_json`; a submitted empty value is invalid, not "not supplied".
+    The value check comes first so an invalid value is reported even when
+    the response format is also wrong.
+    """
+    if "timestamp_granularities" in form_data:
+        return create_openai_error(
+            400,
+            f"Unknown parameter: 'timestamp_granularities'. "
+            f"Use '{_TIMESTAMP_GRANULARITIES_PARAM}'.",
+            param=_TIMESTAMP_GRANULARITIES_PARAM,
+        )
+
+    values = form_data.getlist(_TIMESTAMP_GRANULARITIES_PARAM)
+    invalid = [v for v in values if v not in _ALLOWED_TIMESTAMP_GRANULARITIES]
+    if invalid:
+        shown = ", ".join(repr(v) for v in dict.fromkeys(invalid))
+        return create_openai_error(
+            400,
+            f"Invalid value(s) for '{_TIMESTAMP_GRANULARITIES_PARAM}': {shown}. "
+            f"Expected {_ACCEPTED_TIMESTAMP_GRANULARITIES}, one value per field.",
+            param=_TIMESTAMP_GRANULARITIES_PARAM,
+        )
+
+    if values and response_format != ResponseFormat.VERBOSE_JSON:
+        return create_openai_error(
+            400,
+            f"'{_TIMESTAMP_GRANULARITIES_PARAM}' requires response_format='verbose_json'; "
+            f"accepted values are {_ACCEPTED_TIMESTAMP_GRANULARITIES}",
+            param=_TIMESTAMP_GRANULARITIES_PARAM,
+        )
+
+    if not values and response_format == ResponseFormat.VERBOSE_JSON:
+        return [TimestampGranularity.SEGMENT.value]
+    return list(dict.fromkeys(values))
 
 
 def format_verbose_json_response(
@@ -203,14 +254,6 @@ async def process_audio(
         except InvalidModelError as e:
             return create_openai_error(400, str(e), param="model")
 
-        # Validate timestamp_granularities requires verbose_json
-        if timestamp_granularities and response_format != ResponseFormat.VERBOSE_JSON:
-            return create_openai_error(
-                400,
-                "timestamp_granularities requires response_format='verbose_json'",
-                param="timestamp_granularities"
-            )
-
         # Validate temperature range
         if temperature < 0 or temperature > 1:
             return create_openai_error(
@@ -325,12 +368,9 @@ async def create_transcription(
     OpenAI-compatible endpoint: POST /v1/audio/transcriptions
     """
     form_data = await request.form()
-    timestamp_granularities = form_data.getlist("timestamp_granularities[]")
-
-    if not timestamp_granularities:
-        timestamp_granularities = []
-    if response_format == ResponseFormat.VERBOSE_JSON and not timestamp_granularities:
-        timestamp_granularities = ["segment"]
+    timestamp_granularities = resolve_timestamp_granularities(form_data, response_format)
+    if isinstance(timestamp_granularities, JSONResponse):
+        return timestamp_granularities
 
     return await process_audio(
         file=file,
@@ -364,12 +404,9 @@ async def create_translation(
     OpenAI-compatible endpoint: POST /v1/audio/translations
     """
     form_data = await request.form()
-    timestamp_granularities = form_data.getlist("timestamp_granularities[]")
-
-    if not timestamp_granularities:
-        timestamp_granularities = []
-    if response_format == ResponseFormat.VERBOSE_JSON and not timestamp_granularities:
-        timestamp_granularities = ["segment"]
+    timestamp_granularities = resolve_timestamp_granularities(form_data, response_format)
+    if isinstance(timestamp_granularities, JSONResponse):
+        return timestamp_granularities
 
     return await process_audio(
         file=file,

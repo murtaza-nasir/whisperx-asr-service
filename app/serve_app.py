@@ -44,6 +44,7 @@ from app.pipeline import (
 )
 from app import metrics as prom_metrics
 import app.health as health_mod
+import app.openai_compat as openai_compat
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
 from app.audio_io import JOB_DIR, UploadTooLarge, AudioDecodeError
 import app.jobs as jobs_mod
@@ -141,6 +142,11 @@ def create_openai_error(status_code, message, error_type="invalid_request_error"
         error=OpenAIErrorDetail(message=message, type=error_type, param=param, code=code)
     )
     return JSONResponse(status_code=status_code, content=error_response.model_dump())
+
+
+# The same granularity validation the simple-mode endpoints use, so both modes
+# reject exactly the same values.
+resolve_timestamp_granularities = openai_compat.resolve_timestamp_granularities
 
 
 fastapi_app = FastAPI(
@@ -687,11 +693,9 @@ class ASRIngress:
         temperature: float = Form(0.0, ge=0.0, le=1.0),
     ):
         form_data = await request.form()
-        timestamp_granularities = form_data.getlist("timestamp_granularities[]")
-        if not timestamp_granularities:
-            timestamp_granularities = []
-        if response_format == ResponseFormat.VERBOSE_JSON and not timestamp_granularities:
-            timestamp_granularities = ["segment"]
+        timestamp_granularities = resolve_timestamp_granularities(form_data, response_format)
+        if isinstance(timestamp_granularities, JSONResponse):
+            return timestamp_granularities
 
         return await self._process_openai_audio(
             file=file, model=model, language=language, prompt=prompt,
@@ -715,11 +719,9 @@ class ASRIngress:
         temperature: float = Form(0.0, ge=0.0, le=1.0),
     ):
         form_data = await request.form()
-        timestamp_granularities = form_data.getlist("timestamp_granularities[]")
-        if not timestamp_granularities:
-            timestamp_granularities = []
-        if response_format == ResponseFormat.VERBOSE_JSON and not timestamp_granularities:
-            timestamp_granularities = ["segment"]
+        timestamp_granularities = resolve_timestamp_granularities(form_data, response_format)
+        if isinstance(timestamp_granularities, JSONResponse):
+            return timestamp_granularities
 
         return await self._process_openai_audio(
             file=file, model=model, language=None, prompt=prompt,
@@ -755,13 +757,6 @@ class ASRIngress:
                 whisperx_model = resolve_model_name(model)
             except InvalidModelError as e:
                 return create_openai_error(400, str(e), param="model")
-
-            if timestamp_granularities and response_format != ResponseFormat.VERBOSE_JSON:
-                return create_openai_error(
-                    400,
-                    "timestamp_granularities requires response_format='verbose_json'",
-                    param="timestamp_granularities",
-                )
 
             if temperature < 0 or temperature > 1:
                 return create_openai_error(400, "temperature must be between 0 and 1",
