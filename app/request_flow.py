@@ -67,6 +67,21 @@ def busy_response(exc: AdmissionRejected, openai: bool = False) -> JSONResponse:
     return JSONResponse(status_code=503, content=content, headers=headers)
 
 
+def queue_full_response(exc: Exception, openai: bool = False) -> JSONResponse:
+    """503 for a request refused because MAX_QUEUE_SIZE requests already wait."""
+    retry_after = getattr(exc, "retry_after", 1)
+    headers = {"Retry-After": str(retry_after)}
+    if openai:
+        content = {"error": {
+            "message": str(exc), "type": "server_error", "param": None,
+            "code": "queue_full",
+        }, "retry_after": retry_after}
+    else:
+        content = {"error": "queue_full", "detail": str(exc),
+                   "retry_after": retry_after}
+    return JSONResponse(status_code=503, content=content, headers=headers)
+
+
 def unavailable_response(message: str, retry_after: int = 30, openai: bool = False) -> JSONResponse:
     headers = {"Retry-After": str(retry_after)}
     if openai:
@@ -141,7 +156,8 @@ def startup_sweep() -> None:
 
 
 __all__ = [
-    "admitted_job", "busy_response", "unavailable_response", "too_large_response",
-    "diarization_fields", "MaxUploadSizeMiddleware", "startup_sweep",
-    "UploadTooLarge", "AudioTooLong", "AdmissionRejected", "AudioDecodeError",
+    "admitted_job", "busy_response", "queue_full_response", "unavailable_response",
+    "too_large_response", "diarization_fields", "MaxUploadSizeMiddleware",
+    "startup_sweep", "UploadTooLarge", "AudioTooLong", "AdmissionRejected",
+    "AudioDecodeError",
 ]
