@@ -593,6 +593,8 @@ curl -X POST "http://localhost:9000/asr?language=en&hotwords=Speakr,CTranslate2,
 
 The OpenAI-compatible endpoints (`/v1/audio/transcriptions`) also support a `hotwords` form field. If only `prompt` is provided, it is used as hotwords.
 
+With `response_format=verbose_json`, send `timestamp_granularities[]` once per value you want, using the exact spelling `word` and/or `segment` (the field must keep the `[]`; there is no comma-separated form). Omitting it returns segments; `word` alone returns `words` with no segments. Anything else is rejected with HTTP 400 and `param` set to `timestamp_granularities[]`.
+
 A test script is included to verify hotwords with your own audio:
 
 ```bash
