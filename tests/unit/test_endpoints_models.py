@@ -34,6 +34,7 @@ def client_for(monkeypatch):
 
         def fake_pipeline(audio, model_name=None, **kwargs):
             seen["asr"] = model_name
+            seen["asr_kwargs"] = kwargs
             return {"language": "en", "segments": [], "word_segments": []}, None
 
         def fake_transcribe_and_align(audio, model, *args, **kwargs):
@@ -96,3 +97,42 @@ def test_models_list_matches_what_is_accepted(client_for):
     client, _ = client_for(ALLOWED_MODELS="turbo")
     ids = [m["id"] for m in client.get("/v1/models").json()["data"]]
     assert ids == ["whisper-1", "large-v3", "turbo"]
+
+
+@pytest.mark.parametrize("query,fragment", [
+    ("?task=foo", "not a valid task"),
+    ("?language=zz", "not a valid language code"),
+])
+def test_asr_rejects_invalid_task_and_language(client_for, query, fragment):
+    """An unsupported task or language is a client error, not a 500, and it
+    is refused before the request reaches the pipeline."""
+    client, seen = client_for(PRELOAD_MODEL="medium")
+    r = client.post("/asr" + query, files=_audio())
+    assert r.status_code == 400, r.text
+    assert fragment in r.json()["detail"]
+    assert "asr_kwargs" not in seen
+
+
+@pytest.mark.parametrize("query,task,language", [
+    ("", "transcribe", (None,)),
+    ("?language=", "transcribe", (None, "")),
+    ("?task=translate&language=es", "translate", ("es",)),
+])
+def test_asr_passes_valid_task_and_language_to_pipeline(client_for, query, task, language):
+    """Omitted values, the empty language parameter and valid values keep
+    working exactly as before."""
+    client, seen = client_for(PRELOAD_MODEL="medium")
+    r = client.post("/asr" + query, files=_audio())
+    assert r.status_code == 200, r.text
+    assert seen["asr_kwargs"]["task"] == task
+    assert seen["asr_kwargs"]["language"] in language
+
+
+def test_transcriptions_rejects_invalid_language_with_openai_error(client_for):
+    client, _ = client_for(PRELOAD_MODEL="medium")
+    r = client.post("/v1/audio/transcriptions",
+                    data={"model": "whisper-1", "language": "zz"},
+                    files={"file": ("a.wav", io.BytesIO(b"RIFF0000WAVE"), "audio/wav")})
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["param"] == "language"
+    assert r.json()["error"]["type"] == "invalid_request_error"

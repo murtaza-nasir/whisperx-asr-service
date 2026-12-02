@@ -33,9 +33,13 @@ from app.pipeline import (
     BATCH_SIZE,
     DEFAULT_MODEL,
     InvalidModelError,
+    InvalidTaskError,
+    InvalidLanguageError,
     format_timestamp,
     sanitize_float_values,
     resolve_model_name,
+    validate_task,
+    validate_language,
     list_available_models,
     describe_model_settings,
     DiarizationError,
@@ -344,6 +348,13 @@ class ASRIngress:
             model = resolve_model_name(model)
         except InvalidModelError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        # An unsupported task or language is a client error, refused before
+        # the upload is received (see app.main.transcribe_audio).
+        try:
+            task = validate_task(task)
+            language = validate_language(language)
+        except (InvalidTaskError, InvalidLanguageError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if diarize is not None or enable_diarization is not None:
             should_diarize = (diarize is True) or (enable_diarization is True)
         else:
@@ -601,6 +612,14 @@ class ASRIngress:
             except InvalidModelError as e:
                 raise HTTPException(status_code=400, detail=str(e))
 
+            # An unsupported task or language is a client error, refused
+            # before the upload is received (see app.main.transcribe_audio).
+            try:
+                task = validate_task(task)
+                language = validate_language(language)
+            except (InvalidTaskError, InvalidLanguageError) as e:
+                raise HTTPException(status_code=400, detail=str(e))
+
             if diarize is not None or enable_diarization is not None:
                 should_diarize = (diarize is True) or (enable_diarization is True)
             else:
@@ -755,6 +774,15 @@ class ASRIngress:
                 whisperx_model = resolve_model_name(model)
             except InvalidModelError as e:
                 return create_openai_error(400, str(e), param="model")
+
+            # Same classification as app.openai_compat.process_audio: an
+            # unsupported task or language names the parameter at fault.
+            try:
+                task = validate_task(task) or task
+                language = validate_language(language)
+            except (InvalidTaskError, InvalidLanguageError) as e:
+                param = "task" if isinstance(e, InvalidTaskError) else "language"
+                return create_openai_error(400, str(e), param=param)
 
             if timestamp_granularities and response_format != ResponseFormat.VERBOSE_JSON:
                 return create_openai_error(
