@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 _MULTIPART_SLACK_BYTES = 1 << 20
 
 # Paths that receive audio uploads.
-UPLOAD_PATHS = ("/asr", "/v1/audio/transcriptions", "/v1/audio/translations")
+UPLOAD_PATHS = ("/asr", "/v1/audio/transcriptions", "/v1/audio/translations", "/jobs")
 
 
 @contextlib.asynccontextmanager
