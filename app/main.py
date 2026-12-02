@@ -33,7 +33,7 @@ from app.pipeline import (
     DiarizationError,
     _whisper_models as loaded_models,
 )
-from app.queue import run_in_queue, get_queue_metrics
+from app.queue import run_in_queue, get_queue_metrics, QueueFull
 from app import metrics as prom_metrics
 import app.health as health_mod
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
@@ -50,6 +50,7 @@ from app.response_format import format_asr_response
 from app.request_flow import (
     admitted_job,
     busy_response,
+    queue_full_response,
     too_large_response,
     diarization_fields,
     MaxUploadSizeMiddleware,
@@ -336,6 +337,10 @@ async def transcribe_audio(
         metric_status = "http_503"
         prom_metrics.ADMISSION_REJECTIONS.labels(reason=e.reason).inc()
         return busy_response(e)
+    except QueueFull as e:
+        metric_status = "http_503"
+        prom_metrics.ADMISSION_REJECTIONS.labels(reason="queue_full").inc()
+        return queue_full_response(e)
     except DiarizationError as e:
         logger.error(f"Transcription error: {e}")
         raise HTTPException(status_code=500, detail=str(e))

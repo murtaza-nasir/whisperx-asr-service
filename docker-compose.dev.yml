@@ -96,6 +96,8 @@ services:
       - ALIGN_NUM_REPLICAS=${ALIGN_NUM_REPLICAS:-}
       - DIARIZE_NUM_REPLICAS=${DIARIZE_NUM_REPLICAS:-}
       - GPU_CONCURRENCY=${GPU_CONCURRENCY:-1}
+      # Simple mode: requests allowed to wait for the GPU (0 = unlimited)
+      - MAX_QUEUE_SIZE=${MAX_QUEUE_SIZE:-32}
       # Ray mode: requests each stage replica accepts at once
       - STAGE_MAX_ONGOING_REQUESTS=${STAGE_MAX_ONGOING_REQUESTS:-2}
       - PIPELINE_MAX_ONGOING_REQUESTS=${PIPELINE_MAX_ONGOING_REQUESTS:-5}
