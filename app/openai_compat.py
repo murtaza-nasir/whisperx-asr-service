@@ -28,11 +28,15 @@ from app.pipeline import (
     CACHE_DIR,
     DEFAULT_MODEL,
     InvalidModelError,
+    InvalidTaskError,
+    InvalidLanguageError,
     load_whisper_model,
     clear_gpu_memory,
     format_timestamp,
     list_available_models,
     resolve_model_name,
+    validate_task,
+    validate_language,
     transcribe as pipeline_transcribe,
     align as pipeline_align,
     _whisper_models as loaded_models,
@@ -202,6 +206,18 @@ async def process_audio(
             whisperx_model = resolve_model_name(model)
         except InvalidModelError as e:
             return create_openai_error(400, str(e), param="model")
+
+        # An unsupported task or language is a client error, not a server
+        # one: refuse it here, before the upload is received or queued, with
+        # the parameter that is at fault.
+        try:
+            task = validate_task(task) or task
+            language = validate_language(language)
+        except (InvalidTaskError, InvalidLanguageError) as e:
+            param = "task" if isinstance(e, InvalidTaskError) else "language"
+            return create_openai_error(
+                400, str(e), error_type="invalid_request_error", param=param
+            )
 
         # Validate timestamp_granularities requires verbose_json
         if timestamp_granularities and response_format != ResponseFormat.VERBOSE_JSON:

@@ -22,12 +22,16 @@ from app.pipeline import (
     HF_TOKEN,
     DEFAULT_MODEL,
     InvalidModelError,
+    InvalidTaskError,
+    InvalidLanguageError,
     load_whisper_model,
     clear_gpu_memory,
     format_timestamp,
     sanitize_float_values,
     run_pipeline,
     resolve_model_name,
+    validate_task,
+    validate_language,
     preload_whisper_model,
     describe_model_settings,
     DiarizationError,
@@ -213,6 +217,16 @@ async def transcribe_audio(
         except InvalidModelError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+        # `task` and `language` are input parameters, so an unsupported value
+        # is a client error refused here, before the upload is received,
+        # decoded or queued. An omitted value (or an empty `language`) keeps
+        # its default / auto-detection.
+        try:
+            task = validate_task(task)
+            language = validate_language(language)
+        except (InvalidTaskError, InvalidLanguageError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
         # Resolve diarization toggle
         if diarize is not None or enable_diarization is not None:
             should_diarize = (diarize is True) or (enable_diarization is True)
@@ -394,6 +408,11 @@ async def submit_job(
     try:
         model = resolve_model_name(model)
     except InvalidModelError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        task = validate_task(task)
+        language = validate_language(language)
+    except (InvalidTaskError, InvalidLanguageError) as e:
         raise HTTPException(status_code=400, detail=str(e))
     if diarize is not None or enable_diarization is not None:
         should_diarize = (diarize is True) or (enable_diarization is True)
