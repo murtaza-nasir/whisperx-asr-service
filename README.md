@@ -1551,7 +1551,7 @@ For issues and questions:
 
 ## Changelog
 
-### v0.5.1 (2026-11-14)
+### v0.5.1 (2026-12-10)
 
 **Upgrade notes**
 
@@ -1560,6 +1560,8 @@ For issues and questions:
 
 **Fixes**
 
+- **Requests delayed by about 3 seconds in Ray Serve mode:** ffprobe and ffmpeg were started through the event loop, which uses `fork()` under uvloop. On some requests the fork was held for about 3 seconds by the fork handlers of the gRPC library in Ray, and no other request was handled in that time. The processes are now started without `fork()`.
+- **Asynchronous jobs with `return_speaker_embeddings=true`:** the job failed when its result was stored. The embeddings are now stored as lists, and the job result matches the `/asr` response.
 - **Asynchronous jobs are kept across a restart:** at container start, every directory under `JOB_DIR` was removed, including those of asynchronous jobs, so after a restart a finished job and its transcript answered 404 and a job that was in flight was not reported as `interrupted`. Job directories are now left to the job store, which keeps a finished job until `JOB_RESULT_TTL_SECONDS` passes and reports a job that was in flight as `interrupted`. The decoded audio of an interrupted job is deleted at start. With the default `JOB_DIR` inside the container, jobs are kept across a restart but not across a recreate; see "Asynchronous Jobs".
 - **Settings missing from the Compose files:** the Compose files pass each setting through by name, and `QWEN3_DEFAULT_CONTEXT`, `QWEN3_CHUNK_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS`, `EXTERNAL_ASR_TIMEOUT_SECONDS`, `WATCHDOG_STOP_TIMEOUT_SECONDS`, `DIARIZE_BATCH_WAIT_TIMEOUT` and `MAX_QUEUE_SIZE` were not listed, so a value for them in `.env` had no effect. They are now passed through, and a test fails when a setting read by the code or by `entrypoint.sh` is missing from either Compose file.
 - **Multi-GPU examples that failed when copied into `.env`:** the hybrid examples in the README and `.env.example` put two settings on one line. In `.env`, the second assignment became part of the first value, so `WHISPER_NUM_REPLICAS` was not a number and Ray Serve mode did not start. Each setting now has its own line.
