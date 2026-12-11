@@ -265,3 +265,58 @@ def test_the_state_file_name_is_shared():
     import app.audio_io as audio_io
     import app.jobs as jobs_mod
     assert jobs_mod.STATE_NAME == audio_io.JOB_STATE_NAME == "job.json"
+
+
+def test_subprocesses_are_not_started_by_the_event_loop():
+    # Under uvloop the event loop starts subprocesses with fork(), which runs
+    # the fork handlers that gRPC registers in a Ray process and can stop the
+    # event loop for seconds.
+    forks = []
+    os.register_at_fork(before=lambda: forks.append(1))
+
+    class NoSubprocessLoop(asyncio.SelectorEventLoop):
+        async def subprocess_exec(self, *args, **kwargs):
+            raise AssertionError("the event loop started a subprocess")
+
+    loop = NoSubprocessLoop()
+    try:
+        res = loop.run_until_complete(audio_io._run(["true"]))
+    finally:
+        loop.close()
+    assert res.returncode == 0
+    assert forks == []
+
+
+def test_a_timed_out_command_is_killed(tmp_path):
+    async def scenario():
+        started = time.monotonic()
+        with pytest.raises(asyncio.TimeoutError):
+            await audio_io._run(["sleep", "30"], timeout=0.3)
+        return time.monotonic() - started
+
+    assert asyncio.run(scenario()) < 5
+
+
+def test_a_cancelled_command_is_killed(tmp_path):
+    marker = tmp_path / "pid"
+
+    async def scenario():
+        task = asyncio.create_task(
+            audio_io._run(["sh", "-c", f"echo $$ > {marker}; exec sleep 30"]))
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if marker.exists() and marker.read_text().strip():
+                break
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.3)
+        return int(marker.read_text())
+
+    pid = asyncio.run(scenario())
+    try:
+        os.kill(pid, 0)
+        alive = open(f"/proc/{pid}/stat").read().split()[2] != "Z"
+    except (ProcessLookupError, FileNotFoundError):
+        alive = False
+    assert not alive
