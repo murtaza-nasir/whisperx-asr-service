@@ -20,6 +20,7 @@ from typing import Optional, List
 from fastapi import (
     FastAPI, File, UploadFile, Form, Query, Header, HTTPException, Request,
 )
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 import ray
 import ray.exceptions
@@ -149,6 +150,10 @@ fastapi_app = FastAPI(
     version=__version__,
 )
 fastapi_app.add_middleware(MaxUploadSizeMiddleware, max_file_size_mb=MAX_FILE_SIZE_MB)
+# Same /v1 validation contract as simple mode (see openai_compat); /asr keeps
+# FastAPI's 422.
+from app.openai_compat import openai_validation_error_handler
+fastapi_app.add_exception_handler(RequestValidationError, openai_validation_error_handler)
 
 
 @serve.deployment(

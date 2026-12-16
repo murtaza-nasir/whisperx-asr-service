@@ -11,6 +11,8 @@ import time
 from typing import Optional, List, Union
 
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.schemas import (
@@ -74,6 +76,29 @@ def create_openai_error(
     return JSONResponse(
         status_code=status_code,
         content=error_response.model_dump()
+    )
+
+
+async def openai_validation_error_handler(request: Request, exc: RequestValidationError):
+    """Answer form/query validation failures on /v1 with the OpenAI envelope.
+
+    FastAPI validates the endpoint parameters before the handler runs, so a
+    missing `model` or `file`, an unknown `response_format` or an
+    out-of-range `temperature` never reached `create_openai_error`. Every
+    other path (/asr, /jobs, /health, ...) keeps FastAPI's 422 contract.
+    """
+    if not request.url.path.startswith("/v1/"):
+        return await request_validation_exception_handler(request, exc)
+
+    errors = exc.errors()
+    first = errors[0] if errors else {}
+    # loc starts with the source ("body", "query", ...), which is not a
+    # parameter name.
+    location = [str(part) for part in first.get("loc", [])[1:]]
+    return create_openai_error(
+        400,
+        first.get("msg", "Invalid request"),
+        param=".".join(location) or None,
     )
 
 
