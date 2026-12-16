@@ -884,6 +884,9 @@ def align(audio: np.ndarray, result: dict) -> dict:
             ALIGN_DEVICE,
             return_char_alignments=False,
         )
+        # whisperx.align returns a new dict without the transcription's
+        # language; keep the detected one for the response.
+        result["language"] = detected_language
         with _model_load_lock:
             _align_models_last_used[detected_language] = time.time()
         logger.info("Timestamp alignment complete")
