@@ -771,6 +771,8 @@ Runs uvicorn directly. Requests are serialized through an async GPU semaphore so
 
 You can tune `GPU_CONCURRENCY=1` (default) to control how many pipeline runs execute concurrently. Leave at 1 for single-GPU setups. To limit how many requests may wait, use the admission settings described in "Admission Control"; `MAX_QUEUE_SIZE` is reported in `/queue-metrics` and does not limit the queue.
 
+`MAX_QUEUE_SIZE` (default `32`) bounds how many requests may wait for the GPU at once. A request that arrives when that many already wait is refused immediately with **503** and a `Retry-After` header instead of waiting: `/asr` returns `{"error": "queue_full", ...}`, and `/v1/audio/transcriptions` and `/v1/audio/translations` return the OpenAI error envelope with `code: "queue_full"`. In-flight requests do not count against the limit, so with `GPU_CONCURRENCY=1` the service accepts at most `MAX_QUEUE_SIZE` waiting requests plus the one running. `MAX_QUEUE_SIZE=0` (or a negative value) means unlimited, which is the previous behaviour. The limit is reported in `/queue-metrics` as `max_queue_size`.
+
 #### Ray Serve Mode
 
 ```bash

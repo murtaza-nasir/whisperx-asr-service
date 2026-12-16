@@ -37,11 +37,12 @@ from app.pipeline import (
     align as pipeline_align,
     _whisper_models as loaded_models,
 )
-from app.queue import run_in_queue
+from app.queue import run_in_queue, QueueFull
 from app import metrics as prom_metrics
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
 from app.audio_io import UploadTooLarge, load_pcm
-from app.request_flow import admitted_job, busy_response, too_large_response
+from app.request_flow import (admitted_job, busy_response, queue_full_response,
+                              too_large_response)
 
 logger = logging.getLogger(__name__)
 
@@ -295,6 +296,10 @@ async def process_audio(
     except AdmissionRejected as e:
         prom_metrics.ADMISSION_REJECTIONS.labels(reason=e.reason).inc()
         return busy_response(e, openai=True)
+
+    except QueueFull as e:
+        prom_metrics.ADMISSION_REJECTIONS.labels(reason="queue_full").inc()
+        return queue_full_response(e, openai=True)
 
     except Exception as e:
         logger.error(f"OpenAI-compat error: {str(e)}", exc_info=True)

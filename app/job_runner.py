@@ -59,6 +59,9 @@ def classify_error(exc: BaseException) -> str:
         return "decode_failed"
     if "AdmissionRejected" in names:
         return "unavailable"
+    if "QueueFull" in names:
+        # The GPU queue was full: the job can be resubmitted later.
+        return "unavailable"
     if names & set(_OOM_NAMES) or "CUDA out of memory" in str(exc):
         return "out_of_memory"
     if any("OutOfMemory" in name for name in names):
