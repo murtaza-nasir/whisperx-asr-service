@@ -239,6 +239,88 @@ class InvalidModelError(ValueError):
     """A requested model name the service cannot or may not load (HTTP 400)."""
 
 
+class InvalidTaskError(ValueError):
+    """A requested task the engine does not support (HTTP 400)."""
+
+
+class InvalidLanguageError(ValueError):
+    """A requested language code the engine does not accept (HTTP 400)."""
+
+
+# The engine's own accepted values, so the API can never disagree with the
+# model. The import surface must change; the api module can refuse before
+# the audio is received. The names are faster-whisper internals.
+_FALLBACK_TASKS = ("transcribe", "translate")
+_FALLBACK_LANGUAGE_CODES = (
+    "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs",
+    "ca", "cs", "cy", "da", "de", "el", "en", "es", "et", "eu", "fa", "fi",
+    "fo", "fr", "gl", "gu", "ha", "haw", "he", "hi", "hr", "ht", "hu", "hy",
+    "id", "is", "it", "ja", "jw", "ka", "kk", "km", "kn", "ko", "la", "lb",
+    "ln", "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt",
+    "my", "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt", "ro", "ru",
+    "sa", "sd", "si", "sk", "sl", "sn", "so", "sq", "sr", "su", "sv", "sw",
+    "ta", "te", "tg", "th", "tk", "tl", "tr", "tt", "uk", "ur", "uz", "vi",
+    "yi", "yo", "zh", "yue",
+)
+
+
+def engine_tasks() -> Tuple[str, ...]:
+    """Task names the faster-whisper tokenizer accepts."""
+    try:
+        from faster_whisper.tokenizer import _TASKS
+        return tuple(sorted(_TASKS))
+    except Exception:
+        return _FALLBACK_TASKS
+
+
+def engine_language_codes() -> Tuple[str, ...]:
+    """Language codes the faster-whisper tokenizer accepts."""
+    try:
+        from faster_whisper.tokenizer import _LANGUAGE_CODES
+        return tuple(sorted(_LANGUAGE_CODES))
+    except Exception:
+        return _FALLBACK_LANGUAGE_CODES
+
+
+def validate_task(task: Optional[str]) -> Optional[str]:
+    """
+    Check a requested task before any audio is touched.
+
+    An empty value means the default task. Anything else must be one of
+    engine_tasks(), or InvalidTaskError is raised, which the endpoints
+    return as HTTP 400.
+    """
+    name = (task or "").strip()
+    if not name:
+        return None
+    if name not in engine_tasks():
+        raise InvalidTaskError(
+            f"{name!r} is not a valid task (accepted tasks: "
+            f"{', '.join(engine_tasks())})"
+        )
+    return name
+
+
+def validate_language(language: Optional[str]) -> Optional[str]:
+    """
+    Check a requested language code before any audio is touched.
+
+    The empty string (as sent by `?language=`) means auto-detection, so it is
+    normalized to None. Anything else must be a code engine_language_codes()
+    accepts, or InvalidLanguageError is raised, which the endpoints return as
+    HTTP 400.
+    """
+    code = (language or "").strip()
+    if not code:
+        return None
+    if code not in engine_language_codes():
+        raise InvalidLanguageError(
+            f"{code!r} is not a valid language code (accepted language codes: "
+            f"{', '.join(engine_language_codes())})"
+        )
+    return code
+
+
 # OpenAI-style aliases → canonical faster-whisper names. These are kept for
 # backwards compatibility on the request path; new clients should use the
 # canonical names returned by /v1/models. `whisper-1` is filled in below,
