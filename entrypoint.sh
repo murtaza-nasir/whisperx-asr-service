@@ -28,12 +28,14 @@ if [ "$SERVE_MODE" = "ray" ]; then
 
     # Every Ray process writes several log files, and all of them share
     # RAY_TMPDIR. Rotate each at 10 MB x 1 (Ray's default is 512 MB x 5), and
-    # leave out the event statistics, which every process writes once a
-    # minute. app.watchdog frees space if the logs grow all the same.
+    # write the event statistics of every process once an hour, not once a
+    # minute. Do not turn them off with -1: the GCS server then writes its
+    # state without a pause (Ray 2.59). app.watchdog frees space if the logs
+    # grow all the same.
     export RAY_ROTATION_MAX_BYTES="${RAY_ROTATION_MAX_BYTES:-10485760}"
     export RAY_ROTATION_BACKUP_COUNT="${RAY_ROTATION_BACKUP_COUNT:-1}"
 
-    export RAY_event_stats_print_interval_ms="${RAY_event_stats_print_interval_ms:--1}"
+    export RAY_event_stats_print_interval_ms="${RAY_event_stats_print_interval_ms:-3600000}"
 
     # Silence the FutureWarning about accelerator env var override
     export RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO=0

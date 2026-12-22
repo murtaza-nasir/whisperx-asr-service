@@ -1560,7 +1560,7 @@ For issues and questions:
 
 **Fixes**
 
-- **Restart after about 80 hours in Ray Serve mode on machines with many CPUs:** one idle Ray worker was started for each CPU, and event statistics were written to the log of every worker once a minute. The logs filled the 2 GB `/ray-tmp`, `/health` answered 503, and the container was restarted. The event statistics are now turned off, only the workers that are needed are started, log files are rotated at 10 MB, and the logs are trimmed when `/ray-tmp` is more than 70% full.
+- **Restart after about 80 hours in Ray Serve mode on machines with many CPUs:** one idle Ray worker was started for each CPU, and event statistics were written to the log of every worker once a minute. The logs filled the 2 GB `/ray-tmp`, `/health` answered 503, and the container was restarted. The event statistics are now written once an hour, only the workers that are needed are started, log files are rotated at 10 MB, and the logs are trimmed when `/ray-tmp` is more than 70% full.
 - **Transcripts without speakers after an out-of-memory error:** the error raised by pyannote for a full GPU was not recognized, so the diarization was not retried. It is now retried with smaller batches, and so is the transcription.
 - **Missing word timestamps were not reported:** when the alignment fails, the transcript is returned without word timestamps. The JSON response now has an `alignment` field with the status `ok`, `failed` or `unavailable` (no alignment model for the language). The alignment is retried once after an out-of-memory error.
 - **Detected language reported as `en`:** the detected language was lost in the alignment. When no language was given, the response named English for every file.
