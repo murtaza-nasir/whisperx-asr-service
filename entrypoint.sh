@@ -26,9 +26,14 @@ if [ "$SERVE_MODE" = "ray" ]; then
     # Default 4 GB leaves headroom in the 8g shm.
     export RAY_OBJECT_STORE_MEMORY="${RAY_OBJECT_STORE_MEMORY:-4000000000}"
 
-    # Rotate Ray's log files (default 512 MB x 5 per file) at 50 MB x 1.
-    export RAY_ROTATION_MAX_BYTES="${RAY_ROTATION_MAX_BYTES:-52428800}"
+    # Every Ray process writes several log files, and all of them share
+    # RAY_TMPDIR. Rotate each at 10 MB x 1 (Ray's default is 512 MB x 5), and
+    # leave out the event statistics, which every process writes once a
+    # minute. app.watchdog frees space if the logs grow all the same.
+    export RAY_ROTATION_MAX_BYTES="${RAY_ROTATION_MAX_BYTES:-10485760}"
     export RAY_ROTATION_BACKUP_COUNT="${RAY_ROTATION_BACKUP_COUNT:-1}"
+
+    export RAY_event_stats_print_interval_ms="${RAY_event_stats_print_interval_ms:--1}"
 
     # Silence the FutureWarning about accelerator env var override
     export RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO=0
@@ -47,8 +52,10 @@ if [ "$SERVE_MODE" = "ray" ]; then
 import os
 import ray
 from ray import serve
+from app.ray_settings import num_cpus
 
 ray.init(
+    num_cpus=num_cpus(),
     dashboard_host=os.environ['RAY_DASHBOARD_HOST'],
     object_store_memory=int(float(os.environ['RAY_OBJECT_STORE_MEMORY'])),
     _plasma_directory=os.environ['RAY_PLASMA_DIR'],

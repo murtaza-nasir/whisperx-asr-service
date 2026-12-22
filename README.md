@@ -1030,7 +1030,7 @@ In Ray Serve mode, only the Ray object store is in `/dev/shm`. Ray's session fil
 | `RAY_OBJECT_STORE_MEMORY` | `4000000000` | Object store size in bytes; keep it well below `shm_size`. |
 | `RAY_TMPDIR` | `/ray-tmp` | Ray session files and logs. Without the tmpfs mount, the directory is on the container's disk. |
 | `RAY_SPILL_DIR` | `/.cache/ray-spill` | Object spilling target. |
-| `RAY_ROTATION_MAX_BYTES` | `52428800` | Size of one Ray log file before rotation. |
+| `RAY_ROTATION_MAX_BYTES` | `10485760` | Size of one Ray log file before rotation. |
 | `RAY_ROTATION_BACKUP_COUNT` | `1` | Rotated copies kept per log file. |
 | `STAGE_MAX_ONGOING_REQUESTS` | `2` | Requests accepted at once by a split-strategy stage replica. One of them is run and the others are held at the replica, so this is a queue depth and not a parallelism setting. |
 | `PIPELINE_MAX_ONGOING_REQUESTS` | `5` | The same for replicate-strategy replicas. |
@@ -1550,6 +1550,29 @@ For issues and questions:
 - **Docker WhisperX:** [jim60105/docker-whisperX](https://github.com/jim60105/docker-whisperX)
 
 ## Changelog
+
+### Unreleased
+
+**Upgrade notes**
+
+- Compose files from earlier releases set `RAY_ROTATION_MAX_BYTES` to 52428800. The new default is 10485760. An existing Compose file works without changes.
+- Where two people talk at once, each word is now assigned to one speaker by the exclusive speaker turns of pyannote. Speaker labels in such passages can differ from those of earlier releases.
+
+**Fixes**
+
+- **Restart after about 80 hours in Ray Serve mode on machines with many CPUs:** one idle Ray worker was started for each CPU, and event statistics were written to the log of every worker once a minute. The logs filled the 2 GB `/ray-tmp`, `/health` answered 503, and the container was restarted. The event statistics are now turned off, only the workers that are needed are started, log files are rotated at 10 MB, and the logs are trimmed when `/ray-tmp` is more than 70% full.
+- **Transcripts without speakers after an out-of-memory error:** the error raised by pyannote for a full GPU was not recognized, so the diarization was not retried. It is now retried with smaller batches, and so is the transcription.
+- **Missing word timestamps were not reported:** when the alignment fails, the transcript is returned without word timestamps. The JSON response now has an `alignment` field with the status `ok`, `failed` or `unavailable` (no alignment model for the language). The alignment is retried once after an out-of-memory error.
+- **Detected language reported as `en`:** the detected language was lost in the alignment. When no language was given, the response named English for every file.
+- **Language of a failed file used for the next file:** after an error during transcription, the language of that file could be applied to the next one.
+- **Work of a cancelled job:** a cancelled job is now reported as cancelled at once, no further stage is started for it, and its diarization is stopped. The next job is admitted when the GPU is free.
+- The reasons given by `/health` are written to the log when a health check fails.
+
+**Performance**
+
+- The speaker embeddings of an audio chunk are computed in one pass, where one pass for each of three speakers was used before. The embeddings are the same, so stored voice profiles remain valid.
+- Speakers are assigned to words by bisection. For long recordings, this step took up to 20 seconds.
+- The duration of each stage is written to the log.
 
 ### v0.5.1 (2026-12-10)
 

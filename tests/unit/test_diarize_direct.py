@@ -1,0 +1,110 @@
+"""The pyannote pipeline is called directly: exclusive turns, smaller batches
+after an out-of-memory error, and a cancel that stops it."""
+
+import types
+
+import numpy as np
+import pytest
+
+from app import cancellation
+from app.speakers import SpeakerTurns, assign_speakers
+from test_model_selection import fresh  # noqa: F401  (fixture)
+
+AUDIO = np.zeros(16000, np.float32)
+
+
+class Turns:
+    def __init__(self, *turns):
+        self.turns = turns
+
+    def itertracks(self, yield_label=True):
+        for start, end, speaker in self.turns:
+            yield types.SimpleNamespace(start=start, end=end), "_", speaker
+
+    def labels(self):
+        return sorted({t[2] for t in self.turns})
+
+
+class Model:
+    segmentation_batch_size = 32
+    embedding_batch_size = 32
+
+    def __init__(self, failures=()):
+        self.failures = list(failures)
+        self.sizes = []
+        self.calls = []
+
+    def __call__(self, file, hook=None, **counts):
+        self.calls.append(counts)
+        self.sizes.append((self.segmentation_batch_size, self.embedding_batch_size))
+        hook("segmentation", None, file=file, total=2, completed=1)
+        if self.failures:
+            raise self.failures.pop(0)
+        return types.SimpleNamespace(
+            speaker_diarization=Turns((0, 6, "SPEAKER_00"), (4, 10, "SPEAKER_01")),
+            exclusive_speaker_diarization=Turns((0, 5, "SPEAKER_00"), (5, 10, "SPEAKER_01")),
+            speaker_embeddings=np.array([[1.0], [2.0]]))
+
+
+def run(p, monkeypatch, model, **kwargs):
+    monkeypatch.setattr(p, "load_diarize_pipeline", lambda: types.SimpleNamespace(model=model))
+    monkeypatch.setattr(p.torch, "from_numpy", lambda array: array, raising=False)  # not in the CI stub
+    words = [{"word": "a", "start": 4.1, "end": 4.9}, {"word": "b", "start": 5.1, "end": 5.9}, {"word": "c"}]
+    return p.diarize(AUDIO, {"language": "en", "segments": [
+        {"text": "a b c", "start": 0.0, "end": 9.0, "words": words}]}, **kwargs)
+
+
+def test_a_word_in_an_overlap_gets_the_speaker_of_the_exclusive_turn(fresh, monkeypatch):
+    p, model = fresh(HF_TOKEN="hf_test"), Model()
+    result, embeddings = run(p, monkeypatch, model, num_speakers=2, return_speaker_embeddings=True)
+    words = result["segments"][0]["words"]
+    assert [w.get("speaker") for w in words] == ["SPEAKER_00", "SPEAKER_01", None]
+    assert embeddings == {"SPEAKER_00": [1.0], "SPEAKER_01": [2.0]}
+    assert model.calls == [{"num_speakers": 2}]
+
+
+@pytest.mark.parametrize("error", [
+    MemoryError("batch_size ( 32) is probably too large. Try with a smaller value"),
+    RuntimeError("CUDA out of memory. Tried to allocate"),
+])
+def test_out_of_memory_is_retried_with_smaller_batches(fresh, monkeypatch, error):
+    p, model = fresh(HF_TOKEN="hf_test"), Model([error, error])
+    result, _ = run(p, monkeypatch, model)
+    assert result["_diarization"] == {"status": "ok"}
+    assert model.sizes == [(32, 32), (8, 8), (2, 2)]
+    assert (model.segmentation_batch_size, model.embedding_batch_size) == (32, 32)
+
+
+def test_a_cancel_ends_the_diarization(fresh, monkeypatch, tmp_path):
+    p, model = fresh(HF_TOKEN="hf_test"), Model()
+    audio = str(tmp_path / "audio.f32")
+    with cancellation.watching(audio):
+        run(p, monkeypatch, model)
+        cancellation.request(audio)
+        with pytest.raises(cancellation.JobCancelled):
+            run(p, monkeypatch, model)
+    assert len(model.calls) == 1
+    run(p, monkeypatch, model)   # another job on the same thread
+
+
+def test_speakers_match_a_search_through_every_turn():
+    rng = np.random.RandomState(3)
+    edges = np.cumsum(rng.uniform(0.1, 3.0, 400))
+    turns = [(edges[i], edges[i + 1], f"S{rng.randint(4)}") for i in range(0, 398, 2)]
+    fast = SpeakerTurns(reversed(turns))
+    for start in rng.uniform(0, edges[-1], 500):
+        end = start + rng.uniform(0.05, 9.0)
+        totals = {}
+        for s, e, who in turns:
+            if min(e, end) > max(s, start):
+                totals[who] = totals.get(who, 0) + min(e, end) - max(s, start)
+        found = fast.speaker_of(start, end)
+        assert found == (max(totals, key=totals.get) if totals else None)
+        if not totals:
+            nearest = min(turns, key=lambda t: max(t[0] - end, start - t[1]))
+            assert fast.speaker_of(start, end, nearest=True) == nearest[2]
+
+
+def test_a_transcript_without_turns_stays_without_speakers():
+    result = assign_speakers(SpeakerTurns([]), {"segments": [{"start": 0, "end": 1}]}, True)
+    assert result == {"segments": [{"start": 0, "end": 1}]}

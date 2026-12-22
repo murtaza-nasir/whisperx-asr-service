@@ -95,6 +95,12 @@ def diarization_fields(result: dict):
     return status, status.get("status")
 
 
+def alignment_field(result: dict):
+    """Pop the internal alignment status from a pipeline result. None when no
+    alignment ran."""
+    return result.pop("_alignment", None)
+
+
 class MaxUploadSizeMiddleware:
     """Refuse an upload whose Content-Length already exceeds MAX_FILE_SIZE_MB,
     before the body is read. Bodies without a length are checked while the
@@ -142,6 +148,6 @@ def startup_sweep() -> None:
 
 __all__ = [
     "admitted_job", "busy_response", "unavailable_response", "too_large_response",
-    "diarization_fields", "MaxUploadSizeMiddleware", "startup_sweep",
+    "diarization_fields", "alignment_field", "MaxUploadSizeMiddleware", "startup_sweep",
     "UploadTooLarge", "AudioTooLong", "AdmissionRejected", "AudioDecodeError",
 ]

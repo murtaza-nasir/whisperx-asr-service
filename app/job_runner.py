@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 
 import app.audio_io as audio_io
 import app.jobs as jobs_mod
+from app import cancellation
 from app.admission import AdmissionController
 from app.audio_io import AudioJob
 
@@ -59,7 +60,7 @@ def classify_error(exc: BaseException) -> str:
         return "decode_failed"
     if "AdmissionRejected" in names:
         return "unavailable"
-    if names & set(_OOM_NAMES) or "CUDA out of memory" in str(exc):
+    if names & set(_OOM_NAMES) or "out of memory" in str(exc).lower():
         return "out_of_memory"
     if any("OutOfMemory" in name for name in names):
         return "out_of_memory"
@@ -199,9 +200,7 @@ class JobManager:
                                              enforce_queue_bounds=False,
                                              wait_timeout=None):
                 job.start()
-                result, embeddings, extras = await self._execute(
-                    pcm_path, job.params, lambda stage: job.enter_stage(stage)
-                )
+                result, embeddings, extras = await self._run_stages(job, pcm_path)
                 from app.pipeline import sanitize_float_values
                 # The result is stored as JSON: arrays become lists and
                 # non-finite numbers are replaced, as in the /asr response.
@@ -222,10 +221,38 @@ class JobManager:
             job.fail(code, str(exc) or type(exc).__name__)
         finally:
             # The decoded audio is the large file; the result and the state stay.
+            for path in (pcm_path, cancellation.marker_path(pcm_path)):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+
+    async def _run_stages(self, job: jobs_mod.Job, pcm_path: str):
+        """Run the stages, and after a cancel wait until the running one ends.
+
+        A stage works in a thread that a cancel does not stop. The job keeps
+        its room in the admission queue until the GPU is free, otherwise the
+        next job is admitted and waits behind work nobody needs.
+        """
+        def enter(stage):
+            if not job.active:
+                raise cancellation.JobCancelled("the job was cancelled")
+            job.enter_stage(stage)
+
+        run = asyncio.ensure_future(self._execute(pcm_path, job.params, enter))
+        try:
+            return await asyncio.shield(run)
+        except asyncio.CancelledError:
+            job.mark_cancelled()
+            cancellation.request(pcm_path)
             try:
-                os.unlink(pcm_path)
-            except OSError:
-                pass
+                await asyncio.wait({run})
+            except asyncio.CancelledError:  # the server shuts down
+                run.cancel()
+                raise
+            if not run.cancelled():
+                run.exception()  # read, so that asyncio does not report it
+            raise
 
     # ------------------------------------------------------------------
     # Cancel
@@ -233,21 +260,14 @@ class JobManager:
     async def cancel(self, job: jobs_mod.Job) -> bool:
         """Cancel a queued or running job. Returns True when it was active.
 
-        Cancelling the task cancels the stage call it is awaiting, so the GPU
-        stage is released as soon as the deployment honours it. A result that
-        was already stored is dropped.
+        The job is reported as cancelled at once. The stage at work ends at
+        its next check (see app/cancellation.py), and no other stage starts. A
+        result that was already stored is dropped.
         """
         task = self._tasks.get(job.id) or job.task
         if job.active and task is not None and not task.done():
             task.cancel()
-            try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=5)
-            except (asyncio.CancelledError, asyncio.TimeoutError):
-                pass
-            except BaseException:
-                pass
-            if job.active:
-                job.mark_cancelled()
+            job.mark_cancelled()
             job.drop_result()
             return True
         if job.status == jobs_mod.DONE:

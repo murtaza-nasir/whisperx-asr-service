@@ -60,6 +60,7 @@ from app.request_flow import (
     busy_response,
     unavailable_response,
     too_large_response,
+    alignment_field,
     diarization_fields,
     MaxUploadSizeMiddleware,
     startup_sweep,
@@ -468,6 +469,7 @@ class ASRIngress:
         response = self._format_asr_response(
             result, detected_language, output_format,
             bool(job.params.get("return_speaker_embeddings")), embeddings, diarization,
+            alignment_field(result),
         )
         if diarization_header:
             response.headers["X-Diarization-Status"] = diarization_header
@@ -638,6 +640,7 @@ class ASRIngress:
             response = self._format_asr_response(
                 result, detected_language, output_format,
                 return_speaker_embeddings, speaker_embeddings, diarization,
+                alignment_field(result),
             )
             if diarization_header:
                 response.headers["X-Diarization-Status"] = diarization_header
@@ -900,10 +903,11 @@ class ASRIngress:
     @staticmethod
     def _format_asr_response(result, detected_language, output_format,
                              return_speaker_embeddings, speaker_embeddings,
-                             diarization=None):
+                             diarization=None, alignment=None):
         return format_asr_response(
             result, detected_language, output_format,
             return_speaker_embeddings, speaker_embeddings, diarization,
+            alignment=alignment,
         )
 
 

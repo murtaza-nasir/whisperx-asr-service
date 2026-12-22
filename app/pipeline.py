@@ -27,6 +27,10 @@ import torch
 import whisperx
 from whisperx.diarize import DiarizationPipeline
 
+from app import cancellation
+from app.shared_embeddings import share_embedding_passes
+from app.speakers import SpeakerTurns, assign_speakers
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -208,6 +212,10 @@ class DiarizationError(RuntimeError):
 
 
 def _is_out_of_memory(exc: BaseException) -> bool:
+    # pyannote reports a full GPU as MemoryError("batch_size (32) is probably
+    # too large ...").
+    if isinstance(exc, MemoryError):
+        return True
     oom_type = getattr(getattr(torch, "cuda", None), "OutOfMemoryError", None)
     if isinstance(oom_type, type) and isinstance(exc, oom_type):
         return True
@@ -780,12 +788,42 @@ def load_diarize_pipeline() -> DiarizationPipeline:
                     device=torch.device(DEVICE),
                 )
                 _apply_diarize_tuning(pipeline)
+                share_embedding_passes(getattr(pipeline, "model", None))
                 _diarize_pipeline = pipeline
                 logger.info("Diarization pipeline loaded")
     with _model_load_lock:
         _diarize_last_used = time.time()
     _ensure_eviction_thread()
     return _diarize_pipeline
+
+
+@contextmanager
+def _timed(stage: str, audio: np.ndarray):
+    """Log how long a stage took for how much audio."""
+    started = time.time()
+    try:
+        yield
+    finally:
+        logger.info(f"Timing: {stage} took {time.time() - started:.1f}s "
+                    f"for {len(audio) / 16000:.0f}s of audio")
+
+
+def _transcribe_in_batches(whisper_model, audio, options: Dict[str, Any]) -> dict:
+    """Transcribe, with smaller batches when the GPU runs out of memory."""
+    size = options["batch_size"]
+    while True:
+        try:
+            return whisper_model.transcribe(audio, **{**options, "batch_size": size})
+        except Exception as e:
+            # The tokenizer is set for the language of a file and reset at the
+            # end. After a failure it would be used for the next file as well.
+            if getattr(whisper_model, "preset_language", None) is None:
+                whisper_model.tokenizer = None
+            if not _is_out_of_memory(e) or size <= 2:
+                raise
+            size = max(2, size // 2)
+            clear_gpu_memory()
+            logger.warning(f"Transcription ran out of memory; retrying with batch size {size}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -827,6 +865,7 @@ def transcribe(
         "task": task,
     }
 
+    cancellation.check()
     with use_whisper_model(model_name) as whisper_model:
         # Set per-request options on the model's transcription options.
         # The model is cached/shared, so we must reset after transcription.
@@ -837,7 +876,8 @@ def transcribe(
 
         logger.info("Starting transcription...")
         try:
-            result = whisper_model.transcribe(audio, **transcribe_options)
+            with _timed("transcription", audio):
+                result = _transcribe_in_batches(whisper_model, audio, transcribe_options)
         finally:
             if hotwords is not None:
                 whisper_model.options.hotwords = None
@@ -857,40 +897,61 @@ def transcribe(
 def align(audio: np.ndarray, result: dict) -> dict:
     """Run alignment to get word-level timestamps (Wav2Vec2, or the Qwen3
     forced aligner for qwen3-backend results and external results without
-    provider timestamps)."""
+    provider timestamps).
+
+    A failure leaves the transcript without word timestamps. The result says
+    so in "_alignment": {"status": "ok" | "failed" | "unavailable", ...}; the
+    endpoints turn it into the response's "alignment" field. An out-of-memory
+    error is retried once after freeing the cache.
+    """
+    with _timed("alignment", audio):
+        for attempt in (1, 2):
+            cancellation.check()
+            try:
+                aligned = _align_once(audio, result)
+                aligned["_alignment"] = {"status": "ok"}
+                clear_gpu_memory()
+                return aligned
+            except cancellation.JobCancelled:
+                raise
+            except Exception as e:
+                clear_gpu_memory()
+                if attempt == 1 and _is_out_of_memory(e):
+                    logger.warning(f"Timestamp alignment ran out of memory; retrying once: {e}")
+                    continue
+                logger.warning(
+                    f"Timestamp alignment failed: {e}, continuing without word-level timestamps")
+                missing = "No default align-model" in str(e)
+                result["_alignment"] = {"status": "unavailable" if missing else "failed",
+                                        "error": str(e)}
+                return result
+
+
+def _align_once(audio: np.ndarray, result: dict) -> dict:
     if result.get("_asr_backend") == "qwen3" or result.get("_qwen_align"):
         from app import qwen3_backend
 
         logger.info("Aligning timestamps (qwen3 forced aligner)...")
-        try:
-            result = qwen3_backend.align(audio, result)
-            logger.info("Timestamp alignment complete")
-            clear_gpu_memory()
-        except Exception as e:
-            logger.warning(
-                f"Timestamp alignment failed: {e}, continuing without word-level timestamps"
-            )
+        result = qwen3_backend.align(audio, result)
+        logger.info("Timestamp alignment complete")
         return result
 
     detected_language = result.get("language", "en")
     logger.info("Aligning timestamps...")
-    try:
-        model_a, metadata = load_align_model(detected_language)
-        result = whisperx.align(
-            result["segments"],
-            model_a,
-            metadata,
-            audio,
-            ALIGN_DEVICE,
-            return_char_alignments=False,
-        )
-        with _model_load_lock:
-            _align_models_last_used[detected_language] = time.time()
-        logger.info("Timestamp alignment complete")
-        clear_gpu_memory()
-    except Exception as e:
-        logger.warning(f"Timestamp alignment failed: {e}, continuing without word-level timestamps")
-    return result
+    model_a, metadata = load_align_model(detected_language)
+    aligned = whisperx.align(
+        result["segments"],
+        model_a,
+        metadata,
+        audio,
+        ALIGN_DEVICE,
+        return_char_alignments=False,
+    )
+    with _model_load_lock:
+        _align_models_last_used[detected_language] = time.time()
+    logger.info("Timestamp alignment complete")
+    # whisperx returns only the segments; the detected language is kept.
+    return {**aligned, "language": detected_language}
 
 
 # ---------------------------------------------------------------------------
@@ -910,7 +971,7 @@ def diarize(
     Returns (result_with_speakers, speaker_embeddings_or_None). The result
     carries "_diarization": {"status": "ok" | "failed" | "unavailable", ...};
     the endpoints turn it into the response's "diarization" field. A CUDA
-    out-of-memory error is retried once after freeing the cache.
+    out-of-memory error is retried with smaller batches.
     """
     global _diarize_last_used
 
@@ -935,21 +996,26 @@ def diarize(
         logger.info("Speaker embeddings will be returned")
 
     last_error: Optional[BaseException] = None
-    for attempt in (1, 2):
+    for shrink in (1, 4, 16):
+        cancellation.check()
         try:
-            result, speaker_embeddings = _diarize_once(audio, result, diarize_params,
-                                                       return_speaker_embeddings)
+            with _timed("diarization", audio):
+                result, speaker_embeddings = _diarize_once(
+                    audio, result, diarize_params, return_speaker_embeddings, shrink)
             with _model_load_lock:
                 _diarize_last_used = time.time()
             logger.info("Speaker diarization complete")
             clear_gpu_memory()
             result["_diarization"] = {"status": "ok"}
             return result, speaker_embeddings
+        except cancellation.JobCancelled:
+            clear_gpu_memory()
+            raise
         except Exception as e:
             last_error = e
             clear_gpu_memory()
-            if attempt == 1 and _is_out_of_memory(e):
-                logger.warning(f"Speaker diarization ran out of memory; retrying once: {e}")
+            if _is_out_of_memory(e) and shrink < 16:
+                logger.warning(f"Speaker diarization ran out of memory; retrying with smaller batches: {e}")
                 continue
             break
 
@@ -960,26 +1026,53 @@ def diarize(
     return result, None
 
 
-def _diarize_once(audio, result, diarize_params, return_speaker_embeddings):
+@contextmanager
+def _smaller_batches(model, shrink: int):
+    """Run a pyannote pipeline with its batch sizes divided by `shrink`."""
+    names = [n for n in ("segmentation_batch_size", "embedding_batch_size") if hasattr(model, n)]
+    sizes = {name: getattr(model, name) for name in names}
+    try:
+        for name, size in sizes.items():
+            setattr(model, name, max(1, size // shrink))
+        yield
+    finally:
+        for name, size in sizes.items():
+            setattr(model, name, size)
+
+
+def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shrink=1):
     speaker_embeddings = None
     diarize_model = load_diarize_pipeline()
-    diarize_output = diarize_model(audio, **diarize_params)
+    model = getattr(diarize_model, "model", None)
 
-    if return_speaker_embeddings and isinstance(diarize_output, tuple):
-        diarize_segments, speaker_embeddings = diarize_output
-        logger.info(f"Received speaker embeddings for {len(speaker_embeddings)} speakers")
+    if model is not None:
+        # The pyannote pipeline is called directly: the whisperx wrapper
+        # returns only the turns that may overlap. Where two people talk at
+        # once, a word then belongs to both turns equally. The exclusive turns
+        # name one speaker at any time.
+        counts = {k: v for k, v in diarize_params.items() if k != "return_embeddings"}
+        with _smaller_batches(model, shrink):
+            output = model({"waveform": torch.from_numpy(audio[None, :]), "sample_rate": 16000},
+                           hook=cancellation.check, **counts)
+        turns = SpeakerTurns((turn.start, turn.end, speaker) for turn, _, speaker
+                             in output.exclusive_speaker_diarization.itertracks(yield_label=True))
+        if return_speaker_embeddings and output.speaker_embeddings is not None:
+            speaker_embeddings = {
+                speaker: output.speaker_embeddings[i].tolist()
+                for i, speaker in enumerate(output.speaker_diarization.labels())
+            }
+        result = assign_speakers(turns, result, DIARIZE_FILL_NEAREST)
     else:
-        diarize_segments = diarize_output
-
-    if hasattr(diarize_segments, "exclusive_speaker_diarization"):
-        diarize_segments = diarize_segments.exclusive_speaker_diarization
-        logger.info("Using exclusive speaker diarization for better timestamp reconciliation")
-
-    # assign_word_speakers modifies the transcript in place; work on a copy
-    # so a failed attempt leaves the original intact for the retry.
-    result = whisperx.assign_word_speakers(
-        diarize_segments, copy.deepcopy(result), fill_nearest=DIARIZE_FILL_NEAREST
-    )
+        diarize_segments = diarize_model(audio, **diarize_params)
+        if return_speaker_embeddings and isinstance(diarize_segments, tuple):
+            diarize_segments, speaker_embeddings = diarize_segments
+        # assign_word_speakers modifies the transcript in place; work on a copy
+        # so a failed attempt leaves the original intact for the retry.
+        result = whisperx.assign_word_speakers(
+            diarize_segments, copy.deepcopy(result), fill_nearest=DIARIZE_FILL_NEAREST
+        )
+    if speaker_embeddings:
+        logger.info(f"Received speaker embeddings for {len(speaker_embeddings)} speakers")
     # qwen3 and text-only external segments are built from silence gaps
     # or chunk spans alone, so a segment can span several speakers'
     # turns. Now that words carry speaker labels, rebuild the segments

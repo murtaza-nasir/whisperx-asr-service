@@ -23,7 +23,7 @@ OUTPUT_FORMATS = ("json", "text", "srt", "vtt", "tsv")
 def format_asr_response(result: dict, detected_language: str, output_format: str,
                         return_speaker_embeddings: bool = False,
                         speaker_embeddings=None, diarization=None,
-                        headers: Optional[dict] = None) -> JSONResponse:
+                        headers: Optional[dict] = None, alignment=None) -> JSONResponse:
     from app.pipeline import format_timestamp, sanitize_float_values
 
     segments = result.get("segments", [])
@@ -39,6 +39,8 @@ def format_asr_response(result: dict, detected_language: str, output_format: str
             response_data["speaker_embeddings"] = sanitize_float_values(speaker_embeddings)
         if diarization:
             response_data["diarization"] = diarization
+        if alignment:
+            response_data["alignment"] = alignment
         return JSONResponse(content=response_data, headers=headers)
 
     elif output_format == "text":

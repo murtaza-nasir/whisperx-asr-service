@@ -43,6 +43,7 @@ from app.pipeline import (
     _env_int,
     _whisper_models,
 )
+from app import cancellation
 from app.audio_io import as_audio_array
 
 AudioInput = Union[str, np.ndarray]
@@ -171,22 +172,26 @@ def _raise_if_error(value):
 
 
 def _transcribe_path(audio, model_name, language, task, prompt, hotwords):
-    return _transcribe(as_audio_array(audio), model_name=model_name, language=language,
-                       task=task, initial_prompt=prompt, hotwords=hotwords)
+    with cancellation.watching(audio):
+        return _transcribe(as_audio_array(audio), model_name=model_name, language=language,
+                           task=task, initial_prompt=prompt, hotwords=hotwords)
 
 
 def _align_path(audio, result):
-    return _align(as_audio_array(audio), result)
+    with cancellation.watching(audio):
+        return _align(as_audio_array(audio), result)
 
 
 def _diarize_path(audio, result, num_spk, min_spk, max_spk, ret_emb):
-    return _diarize(as_audio_array(audio), result, num_speakers=num_spk,
-                    min_speakers=min_spk, max_speakers=max_spk,
-                    return_speaker_embeddings=ret_emb)
+    with cancellation.watching(audio):
+        return _diarize(as_audio_array(audio), result, num_speakers=num_spk,
+                        min_speakers=min_spk, max_speakers=max_spk,
+                        return_speaker_embeddings=ret_emb)
 
 
 def _run_pipeline_path(audio, **kwargs):
-    return _run_pipeline(as_audio_array(audio), **kwargs)
+    with cancellation.watching(audio):
+        return _run_pipeline(as_audio_array(audio), **kwargs)
 
 
 # ======================================================================
