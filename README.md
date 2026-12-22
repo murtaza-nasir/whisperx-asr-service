@@ -1555,24 +1555,24 @@ For issues and questions:
 
 **Upgrade notes**
 
-- Compose files from earlier releases set `RAY_ROTATION_MAX_BYTES` to 52428800. The new default is 10485760. An existing Compose file works without changes.
+- In Compose files from earlier releases, `RAY_ROTATION_MAX_BYTES` is set to 52428800. The new default is 10485760. No changes to existing Compose files are required.
 - Where two people talk at once, each word is now assigned to one speaker by the exclusive speaker turns of pyannote. Speaker labels in such passages can differ from those of earlier releases.
 
 **Fixes**
 
-- **Restart after about 80 hours in Ray Serve mode on machines with many CPUs:** one idle Ray worker was started for each CPU, and event statistics were written to the log of every worker once a minute. The logs filled the 2 GB `/ray-tmp`, `/health` answered 503, and the container was restarted. The event statistics are now written once an hour, only the workers that are needed are started, log files are rotated at 10 MB, and the logs are trimmed when `/ray-tmp` is more than 70% full.
+- **Restart after about 80 hours in Ray Serve mode on machines with many CPUs:** one idle Ray worker was started for each CPU, and event statistics were written to the log of every worker once a minute. The 2 GB `/ray-tmp` was filled by the logs, the status of `/health` was 503, and the container was restarted. The event statistics are now written once an hour, only the workers that are needed are started, log files are rotated at 10 MB, and the logs are trimmed when `/ray-tmp` is more than 70% full.
 - **Transcripts without speakers after an out-of-memory error:** the error raised by pyannote for a full GPU was not recognized, so the diarization was not retried. It is now retried with smaller batches, and so is the transcription.
 - **Missing word timestamps were not reported:** when the alignment fails, the transcript is returned without word timestamps. The JSON response now has an `alignment` field with the status `ok`, `failed` or `unavailable` (no alignment model for the language). The alignment is retried once after an out-of-memory error.
-- **Detected language reported as `en`:** the detected language was lost in the alignment. When no language was given, the response named English for every file.
+- **Detected language reported as `en`:** the detected language was lost in the alignment. When no language was given, English was named in the response for every file.
 - **Language of a failed file used for the next file:** after an error during transcription, the language of that file could be applied to the next one.
 - **Work of a cancelled job:** a cancelled job is now reported as cancelled at once, no further stage is started for it, and its diarization is stopped. The next job is admitted when the GPU is free.
-- The reasons given by `/health` are written to the log when a health check fails.
+- The reasons in the `/health` response are written to the log when a health check fails.
 
 **Performance**
 
 - The speaker embeddings of an audio chunk are computed in one pass, where one pass for each of three speakers was used before. The embeddings are the same, so stored voice profiles remain valid.
 - The search for the word times in the alignment is about five times faster, with the same word times.
-- Speakers are assigned to words by bisection. For long recordings, this step took up to 20 seconds.
+- Speakers are assigned to words by bisection. For long recordings, this step previously took up to 20 seconds.
 - The duration of each stage is written to the log.
 
 ### v0.5.1 (2026-12-10)
