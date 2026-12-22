@@ -90,14 +90,19 @@ def _reasons(response) -> str:
 # value the logs are trimmed until the use is below the second.
 LOGS_MAX_USED_PCT = 70.0
 LOGS_TARGET_USED_PCT = 40.0
+# The logs are trimmed only when they fill this much of the file system themselves
+LOGS_MIN_SHARE_PCT = 20.0
 
 
 def trim_ray_logs(directory: str, used=None) -> int:
     """Free space when Ray's logs fill the file system they are on. Rotated
-    files are removed first, then the largest open ones are emptied. Returns
-    the number of files changed."""
+    files are removed first, then the largest open ones are emptied. Nothing
+    is done where the logs are not what fills it, as on the disk of the
+    container when /ray-tmp is not mounted as a tmpfs. Returns the number of
+    files changed."""
     used = used or shm_used_pct
-    if (used(directory) or 0) < LOGS_MAX_USED_PCT:
+    before = used(directory) or 0
+    if before < LOGS_MAX_USED_PCT:
         return 0
     files = []
     for root, _, names in os.walk(os.path.join(directory, "ray")):
@@ -106,11 +111,13 @@ def trim_ray_logs(directory: str, used=None) -> int:
         for name in names:
             path = os.path.join(root, name)
             try:
-                if not os.path.islink(path):
-                    files.append((not name.rsplit(".", 1)[-1].isdigit(),
-                                  -os.stat(path).st_blocks, path))
+                size = os.stat(path).st_blocks * 512
+                if size and not os.path.islink(path):
+                    files.append((not name.rsplit(".", 1)[-1].isdigit(), -size, path))
             except OSError:
                 pass
+    if total_bytes(directory) * LOGS_MIN_SHARE_PCT / 100 > -sum(size for _, size, _ in files):
+        return 0
     changed = 0
     for is_open, _, path in sorted(files):
         if (used(directory) or 0) < LOGS_TARGET_USED_PCT:
@@ -124,6 +131,15 @@ def trim_ray_logs(directory: str, used=None) -> int:
         except OSError:
             pass
     return changed
+
+
+def total_bytes(path: str) -> int:
+    """Size of the file system the path is on, or 0."""
+    try:
+        stat = os.statvfs(path)
+        return stat.f_blocks * stat.f_frsize
+    except OSError:
+        return 0
 
 
 def shm_used_pct(path: str) -> Optional[float]:

@@ -1551,7 +1551,7 @@ For issues and questions:
 
 ## Changelog
 
-### Unreleased
+### v0.5.2 (2026-12-22)
 
 **Upgrade notes**
 

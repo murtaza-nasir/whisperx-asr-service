@@ -2,6 +2,8 @@
 
 import os
 
+import pytest
+
 from app import ray_settings, watchdog
 
 
@@ -20,6 +22,18 @@ def used(limit_kb):
         total = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(directory) for f in fs)
         return 100.0 * total / 1024 / limit_kb
     return pct
+
+
+@pytest.fixture(autouse=True)
+def small_file_system(monkeypatch):
+    monkeypatch.setattr(watchdog, "total_bytes", lambda path: 255 * 1024)
+
+
+def test_nothing_is_trimmed_where_something_else_fills_the_disk(tmp_path, monkeypatch):
+    logs = make_logs(tmp_path)
+    monkeypatch.setattr(watchdog, "total_bytes", lambda path: 500 * 1024 ** 3)
+    assert watchdog.trim_ray_logs(str(tmp_path), lambda path: 75.0) == 0
+    assert (logs / "raylet.out.1").exists()
 
 
 def test_nothing_is_trimmed_while_there_is_room(tmp_path):

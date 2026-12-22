@@ -1,6 +1,7 @@
 """The pyannote pipeline is called directly: exclusive turns, smaller batches
 after an out-of-memory error, and a cancel that stops it."""
 
+import random
 import types
 
 import numpy as np
@@ -108,3 +109,28 @@ def test_speakers_match_a_search_through_every_turn():
 def test_a_transcript_without_turns_stays_without_speakers():
     result = assign_speakers(SpeakerTurns([]), {"segments": [{"start": 0, "end": 1}]}, True)
     assert result == {"segments": [{"start": 0, "end": 1}]}
+
+
+def test_overlapping_turns_match_a_scan_of_every_turn():
+    """Pauses filled by pyannote make the exclusive turns overlap."""
+    turns = SpeakerTurns([(0, 10, "A"), (1, 1.2, "B")])
+    assert [turns.speaker_of(3, 3.5), turns.speaker_of(5, 5.5, True), turns.speaker_of(11, 12, True)] == ["A"] * 3
+    rng = random.Random(3)
+    for _ in range(200):
+        spans = [(s, s + rng.uniform(0.1, 9), rng.choice("ABC")) for s in (rng.uniform(0, 60) for _ in range(12))]
+        turns = SpeakerTurns(spans)
+        for _ in range(20):
+            start = rng.uniform(0, 70)
+            end = start + rng.uniform(0.05, 2)
+            totals = {}
+            for s, e, who in spans:
+                if min(e, end) > max(s, start):
+                    totals[who] = totals.get(who, 0) + min(e, end) - max(s, start)
+            nearest = min(max(s - end, start - e) for s, e, _ in spans)
+            found = turns.speaker_of(start, end)
+            if totals:
+                assert totals[found] == pytest.approx(max(totals.values()))
+            else:
+                assert found is None
+                who = turns.speaker_of(start, end, True)
+                assert min(max(s - end, start - e) for s, e, w in spans if w == who) == pytest.approx(nearest)
