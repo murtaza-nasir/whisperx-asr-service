@@ -27,7 +27,7 @@ import torch
 import whisperx
 from whisperx.diarize import DiarizationPipeline
 
-from app import cancellation
+from app import cancellation, fast_alignment
 from app.shared_embeddings import share_embedding_passes
 from app.speakers import SpeakerTurns, assign_speakers
 
@@ -658,6 +658,9 @@ def _eviction_loop():
 
         if evicted_any:
             clear_gpu_memory()
+
+
+fast_alignment.install()
 
 
 def load_align_model(language_code: str):

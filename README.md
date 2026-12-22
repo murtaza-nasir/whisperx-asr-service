@@ -1571,6 +1571,7 @@ For issues and questions:
 **Performance**
 
 - The speaker embeddings of an audio chunk are computed in one pass, where one pass for each of three speakers was used before. The embeddings are the same, so stored voice profiles remain valid.
+- The search for the word times in the alignment is about five times faster, with the same word times.
 - Speakers are assigned to words by bisection. For long recordings, this step took up to 20 seconds.
 - The duration of each stage is written to the log.
 
