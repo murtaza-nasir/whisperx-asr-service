@@ -228,7 +228,7 @@ async def transcribe_audio(
         # its default / auto-detection.
         try:
             task = validate_task(task)
-            language = validate_language(language)
+            language = validate_language(language, task)
         except (InvalidTaskError, InvalidLanguageError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
@@ -424,7 +424,7 @@ async def submit_job(
         raise HTTPException(status_code=400, detail=str(e))
     try:
         task = validate_task(task)
-        language = validate_language(language)
+        language = validate_language(language, task)
     except (InvalidTaskError, InvalidLanguageError) as e:
         raise HTTPException(status_code=400, detail=str(e))
     if diarize is not None or enable_diarization is not None:

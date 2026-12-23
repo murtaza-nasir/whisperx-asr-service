@@ -280,8 +280,8 @@ async def process_audio(
         # one: refuse it here, before the upload is received or queued, with
         # the parameter that is at fault.
         try:
-            task = validate_task(task) or task
-            language = validate_language(language)
+            task = validate_task(task)
+            language = validate_language(language, task)
         except (InvalidTaskError, InvalidLanguageError) as e:
             param = "task" if isinstance(e, InvalidTaskError) else "language"
             return create_openai_error(

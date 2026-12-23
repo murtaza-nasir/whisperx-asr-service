@@ -288,8 +288,8 @@ def test_openai_timestamp_granularity_shapes(client_for, values, words, segments
 
 
 @pytest.mark.parametrize("query,fragment", [
-    ("?task=foo", "not a valid task"),
-    ("?language=zz", "not a valid language code"),
+    ("?task=foo", "Unknown task"),
+    ("?language=zz", "Unknown language code"),
 ])
 def test_asr_rejects_invalid_task_and_language(client_for, query, fragment):
     """An unsupported task or language is a client error, not a 500, and it
@@ -303,7 +303,8 @@ def test_asr_rejects_invalid_task_and_language(client_for, query, fragment):
 
 @pytest.mark.parametrize("query,task,language", [
     ("", "transcribe", (None,)),
-    ("?language=", "transcribe", (None, "")),
+    ("?language=", "transcribe", (None,)),
+    ("?task=", "transcribe", (None,)),
     ("?task=translate&language=es", "translate", ("es",)),
 ])
 def test_asr_passes_valid_task_and_language_to_pipeline(client_for, query, task, language):
@@ -324,3 +325,15 @@ def test_transcriptions_rejects_invalid_language_with_openai_error(client_for):
     assert r.status_code == 400, r.text
     assert r.json()["error"]["param"] == "language"
     assert r.json()["error"]["type"] == "invalid_request_error"
+
+
+@pytest.mark.parametrize("backend", ["qwen3", "external"])
+@pytest.mark.parametrize("language", ["fil", "English"])
+def test_other_backends_get_the_language_as_sent(client_for, backend, language):
+    """Whisper's list does not apply to them; a translation runs on Whisper."""
+    client, seen = client_for(PRELOAD_MODEL="", ASR_BACKEND=backend)
+    r = client.post(f"/asr?language={language}", files=_audio())
+    assert r.status_code == 200, r.text
+    assert seen["asr_kwargs"]["language"] == language
+    r = client.post(f"/asr?task=translate&language={language}", files=_audio())
+    assert r.status_code == 400, r.text

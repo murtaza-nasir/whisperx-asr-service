@@ -365,7 +365,7 @@ class ASRIngress:
         # the upload is received (see app.main.transcribe_audio).
         try:
             task = validate_task(task)
-            language = validate_language(language)
+            language = validate_language(language, task)
         except (InvalidTaskError, InvalidLanguageError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if diarize is not None or enable_diarization is not None:
@@ -630,7 +630,7 @@ class ASRIngress:
             # before the upload is received (see app.main.transcribe_audio).
             try:
                 task = validate_task(task)
-                language = validate_language(language)
+                language = validate_language(language, task)
             except (InvalidTaskError, InvalidLanguageError) as e:
                 raise HTTPException(status_code=400, detail=str(e))
 
@@ -794,8 +794,8 @@ class ASRIngress:
             # Same classification as app.openai_compat.process_audio: an
             # unsupported task or language names the parameter at fault.
             try:
-                task = validate_task(task) or task
-                language = validate_language(language)
+                task = validate_task(task)
+                language = validate_language(language, task)
             except (InvalidTaskError, InvalidLanguageError) as e:
                 param = "task" if isinstance(e, InvalidTaskError) else "language"
                 return create_openai_error(400, str(e), param=param)

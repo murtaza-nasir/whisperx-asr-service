@@ -266,9 +266,8 @@ class InvalidLanguageError(ValueError):
     """A requested language code the engine does not accept (HTTP 400)."""
 
 
-# The engine's own accepted values, so the API can never disagree with the
-# model. The import surface must change; the api module can refuse before
-# the audio is received. The names are faster-whisper internals.
+# Used when the lists cannot be read from faster-whisper, whose names for them
+# are internal.
 _FALLBACK_TASKS = ("transcribe", "translate")
 _FALLBACK_LANGUAGE_CODES = (
     "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs",
@@ -301,41 +300,34 @@ def engine_language_codes() -> Tuple[str, ...]:
         return _FALLBACK_LANGUAGE_CODES
 
 
-def validate_task(task: Optional[str]) -> Optional[str]:
-    """
-    Check a requested task before any audio is touched.
-
-    An empty value means the default task. Anything else must be one of
-    engine_tasks(), or InvalidTaskError is raised, which the endpoints
-    return as HTTP 400.
-    """
-    name = (task or "").strip()
-    if not name:
-        return None
+def validate_task(task: Optional[str]) -> str:
+    """The task to run; empty means transcribe. An unknown one raises
+    InvalidTaskError, which the endpoints return as HTTP 400."""
+    name = (task or "").strip() or "transcribe"
     if name not in engine_tasks():
         raise InvalidTaskError(
-            f"{name!r} is not a valid task (accepted tasks: "
-            f"{', '.join(engine_tasks())})"
+            f"Unknown task {name!r}. Accepted: {', '.join(engine_tasks())}."
         )
     return name
 
 
-def validate_language(language: Optional[str]) -> Optional[str]:
-    """
-    Check a requested language code before any audio is touched.
+def validate_language(language: Optional[str], task: str = "transcribe") -> Optional[str]:
+    """The language to use; empty means auto-detection (None).
 
-    The empty string (as sent by `?language=`) means auto-detection, so it is
-    normalized to None. Anything else must be a code engine_language_codes()
-    accepts, or InvalidLanguageError is raised, which the endpoints return as
-    HTTP 400.
+    For Whisper, a code it does not know raises InvalidLanguageError, which
+    the endpoints return as HTTP 400. The qwen3 and external backends have
+    their own languages and also take names, so theirs are passed on. A
+    translation always runs on Whisper.
     """
     code = (language or "").strip()
     if not code:
         return None
+    if ASR_BACKEND in ("qwen3", "external") and task == "transcribe":
+        return code
     if code not in engine_language_codes():
         raise InvalidLanguageError(
-            f"{code!r} is not a valid language code (accepted language codes: "
-            f"{', '.join(engine_language_codes())})"
+            f"Unknown language code {code!r}. Accepted: "
+            f"{', '.join(engine_language_codes())}."
         )
     return code
 
