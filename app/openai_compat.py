@@ -123,16 +123,9 @@ def resolve_timestamp_granularities(
     400 response to send back. An absent field defaults to ["segment"] for
     `verbose_json`; a submitted empty value is invalid, not "not supplied".
     The value check comes first so an invalid value is reported even when
-    the response format is also wrong.
+    the response format is also wrong. A field named without the brackets is
+    ignored like any other unknown field.
     """
-    if "timestamp_granularities" in form_data:
-        return create_openai_error(
-            400,
-            f"Unknown parameter: 'timestamp_granularities'. "
-            f"Use '{_TIMESTAMP_GRANULARITIES_PARAM}'.",
-            param=_TIMESTAMP_GRANULARITIES_PARAM,
-        )
-
     values = form_data.getlist(_TIMESTAMP_GRANULARITIES_PARAM)
     invalid = [v for v in values if v not in _ALLOWED_TIMESTAMP_GRANULARITIES]
     if invalid:

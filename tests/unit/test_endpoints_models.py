@@ -256,17 +256,14 @@ def test_openai_rejects_invalid_timestamp_granularities(
 
 
 @pytest.mark.parametrize("path", OPENAI_PATHS)
-def test_openai_rejects_unbracketed_timestamp_granularities(client_for, path):
+def test_openai_ignores_timestamp_granularities_without_brackets(client_for, path):
+    """Some clients send this name; it was never read and is no error."""
     client, seen = client_for(PRELOAD_MODEL="")
-    r = client.post(path, data={"model": "whisper-1", "response_format": "verbose_json"},
+    r = client.post(path, data={"model": "whisper-1", "response_format": "json"},
                     files={"file": ("a.wav", io.BytesIO(b"RIFF0000WAVE"), "audio/wav"),
                            "timestamp_granularities": (None, "word")})
-    assert r.status_code == 400, r.text
-    error = r.json()["error"]
-    assert error["type"] == "invalid_request_error"
-    assert error["param"] == "timestamp_granularities[]"
-    assert "timestamp_granularities[]" in error["message"]
-    assert "openai" not in seen
+    assert r.status_code == 200, r.text
+    assert "openai" in seen
 
 
 @pytest.mark.parametrize("values,words,segments,need_words", [
