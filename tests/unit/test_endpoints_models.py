@@ -96,3 +96,58 @@ def test_models_list_matches_what_is_accepted(client_for):
     client, _ = client_for(ALLOWED_MODELS="turbo")
     ids = [m["id"] for m in client.get("/v1/models").json()["data"]]
     assert ids == ["whisper-1", "large-v3", "turbo"]
+
+
+def _file():
+    return {"file": ("a.wav", io.BytesIO(b"RIFF0000WAVE"), "audio/wav")}
+
+
+def _assert_envelope(r, param):
+    """The 400 + OpenAI envelope every client error on /v1 uses."""
+    assert r.status_code == 400, r.text
+    error = r.json()["error"]
+    assert error["type"] == "invalid_request_error"
+    assert error["param"] == param
+    assert error["message"]
+    assert "code" in error
+
+
+# RequestValidationError is raised before the handler runs, so these failed
+# with FastAPI's own 422 {"detail": [...]} instead of the OpenAI envelope.
+def test_openai_missing_model_uses_error_envelope(client_for):
+    client, _ = client_for()
+    _assert_envelope(client.post("/v1/audio/transcriptions", files=_file()), "model")
+
+
+def test_openai_invalid_response_format_uses_error_envelope(client_for):
+    client, _ = client_for()
+    r = client.post("/v1/audio/transcriptions",
+                    data={"model": "whisper-1", "response_format": "foo"},
+                    files=_file())
+    _assert_envelope(r, "response_format")
+
+
+def test_openai_out_of_range_temperature_uses_error_envelope(client_for):
+    client, _ = client_for()
+    r = client.post("/v1/audio/transcriptions",
+                    data={"model": "whisper-1", "temperature": "2"}, files=_file())
+    _assert_envelope(r, "temperature")
+
+
+def test_openai_missing_file_uses_error_envelope(client_for):
+    client, _ = client_for()
+    _assert_envelope(client.post("/v1/audio/transcriptions",
+                                 data={"model": "whisper-1"}), "file")
+
+
+@pytest.mark.parametrize("path", ["/v1/audio/transcriptions", "/v1/audio/translations"])
+def test_openai_missing_model_uses_error_envelope_on_both_routers(client_for, path):
+    client, _ = client_for()
+    _assert_envelope(client.post(path, files=_file()), "model")
+
+
+def test_asr_validation_stays_on_fastapi_422(client_for):
+    client, _ = client_for()
+    r = client.post("/asr?word_timestamps=notabool", files=_audio())
+    assert r.status_code == 422, r.text
+    assert "detail" in r.json()
