@@ -82,7 +82,7 @@ Common environment variables. Full reference is in the GitHub README.
 | `COMPUTE_TYPE` | `float16` (cuda), `int8` (cpu) | Computation precision |
 | `BATCH_SIZE` | `16` (cuda), `2` (cpu) | Larger is faster, uses more memory |
 | `HF_TOKEN` | unset | Hugging Face token for diarization |
-| `API_KEY` | unset | When set, clients must send this key as `Authorization: Bearer <key>` or `X-API-Key: <key>` |
+| `API_KEY` | unset | Key required for requests, sent as `Authorization: Bearer <key>` or `X-API-Key: <key>` |
 | `PRELOAD_MODEL` | unset (no preload) | Model to load on startup. The examples set `large-v3`. |
 | `DEFAULT_MODEL` | `PRELOAD_MODEL`, else `large-v3` | Model for requests that name none |
 | `ALLOWED_MODELS` | unset (all) | Comma-separated models clients may request |
@@ -96,7 +96,7 @@ Common environment variables. Full reference is in the GitHub README.
 | `JOB_RESULT_TTL_SECONDS` | `86400` | How long a finished job's result stays fetchable |
 | `JOBS_LIST_ENABLED` | `false` | Whether `GET /jobs` lists job ids |
 
-A submit to `/jobs` answers with a job id while the transcription continues on the server, which suits recordings that take longer than a client is willing to wait. Identical submits attach to the job already in progress. Without `API_KEY`, a job id is the only gate on its transcript.
+A submit to `/jobs` answers with a job id while the transcription continues on the server, which suits recordings that take longer than a client is willing to wait. Identical submits attach to the job already in progress. The transcript can be read with the job id, and with a valid key when `API_KEY` is set.
 
 For multi-GPU, Ray Serve, pipeline strategies, hotwords, OpenAI-compatible parameters, offline use, and the full Prometheus metrics catalogue, see the [GitHub README](https://github.com/murtaza-nasir/whisperx-asr-service#readme).
 

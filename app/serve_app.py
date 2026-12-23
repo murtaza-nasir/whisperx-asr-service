@@ -152,8 +152,8 @@ def create_openai_error(status_code, message, error_type="invalid_request_error"
     return JSONResponse(status_code=status_code, content=error_response.model_dump())
 
 
-# The same granularity validation the simple-mode endpoints use, so both modes
-# reject exactly the same values.
+# Shared with the simple-mode endpoints, so that the same values are refused in
+# both modes.
 resolve_timestamp_granularities = openai_compat.resolve_timestamp_granularities
 
 
@@ -163,11 +163,11 @@ fastapi_app = FastAPI(
     version=__version__,
 )
 fastapi_app.add_middleware(MaxUploadSizeMiddleware, max_file_size_mb=MAX_FILE_SIZE_MB)
-# Added last, so it runs first.
+# The middleware added last runs first: the key is checked before the upload size.
 fastapi_app.add_middleware(auth.ApiKeyMiddleware)
 auth.add_to_docs(fastapi_app)
-# Same /v1 validation contract as simple mode (see openai_compat); /asr keeps
-# FastAPI's 422.
+# As in simple mode, validation errors on /v1 are 400 in the OpenAI format, and
+# 422 on the other paths.
 from app.openai_compat import openai_validation_error_handler
 fastapi_app.add_exception_handler(RequestValidationError, openai_validation_error_handler)
 
@@ -796,8 +796,8 @@ class ASRIngress:
             except InvalidModelError as e:
                 return create_openai_error(400, str(e), param="model")
 
-            # Same classification as app.openai_compat.process_audio: an
-            # unsupported task or language names the parameter at fault.
+            # As in app.openai_compat.process_audio, the parameter is named in
+            # the error for an unsupported task or language.
             try:
                 task = validate_task(task)
                 language = validate_language(language, task)

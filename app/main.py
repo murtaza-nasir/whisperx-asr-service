@@ -107,7 +107,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(MaxUploadSizeMiddleware, max_file_size_mb=MAX_FILE_SIZE_MB)
-# Added last, so it runs first.
+# The middleware added last runs first: the key is checked before the upload size.
 app.add_middleware(auth.ApiKeyMiddleware)
 auth.add_to_docs(app)
 
@@ -226,10 +226,8 @@ async def transcribe_audio(
         except InvalidModelError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
-        # `task` and `language` are input parameters, so an unsupported value
-        # is a client error refused here, before the upload is received,
-        # decoded or queued. An omitted value (or an empty `language`) keeps
-        # its default / auto-detection.
+        # An unsupported task or language is a client error, refused before the
+        # upload is received, decoded or queued.
         try:
             task = validate_task(task)
             language = validate_language(language, task)

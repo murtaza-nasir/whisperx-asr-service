@@ -1,8 +1,8 @@
 """
 Optional API key, the same in simple and Ray Serve mode.
 
-With API_KEY set, every path outside OPEN_PATHS needs one of its keys, so an
-endpoint added later is protected without a change here. The key is checked
+With API_KEY set, a key is required for every path outside OPEN_PATHS. An
+endpoint added later is therefore protected by default. The key is checked
 before the request body is read.
 
 No ML imports.
@@ -18,19 +18,19 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 
-# The container health check, the watchdog and clients that look for the
-# capabilities use / and /health. The documentation pages hold no data.
+# / and /health are open for the container health check, the watchdog and
+# clients that check the capabilities. The documentation pages contain no data.
 OPEN_PATHS = frozenset({
     "/", "/health", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json",
 })
 
 
 def configured_keys() -> List[str]:
-    """The keys in API_KEY, separated by commas; empty when it is not set."""
+    """The comma-separated keys in API_KEY; an empty list when API_KEY is not set."""
     raw = (os.getenv("API_KEY") or "").strip()
     keys = [key.strip() for key in raw.split(",") if key.strip()]
     if raw and not keys:
-        raise ValueError("API_KEY is set but holds no key. Remove it to run without a key.")
+        raise ValueError("API_KEY contains only commas. Enter a key, or leave API_KEY empty to run without a key.")
     return keys
 
 
@@ -39,15 +39,15 @@ def api_key_required() -> bool:
 
 
 def describe() -> str:
-    """For the startup log; never the key itself."""
+    """Text for the startup log. The keys are not included."""
     count = len(configured_keys())
     if not count:
-        return "not set, requests are accepted from every client that can reach the port"
+        return "not set, requests are accepted without a key"
     return f"required ({count} {'key' if count == 1 else 'keys'} configured)"
 
 
 def _sent_keys(scope: Scope) -> List[bytes]:
-    """Authorization: Bearer <key> and X-API-Key: <key>."""
+    """The keys in the Authorization (Bearer) and X-API-Key headers."""
     sent = []
     for name, value in scope.get("headers") or []:
         if name == b"x-api-key":
@@ -60,12 +60,12 @@ def _sent_keys(scope: Scope) -> List[bytes]:
 
 
 class ApiKeyMiddleware:
-    """Answer 401 to a request without a valid key, when API_KEY is set."""
+    """Refuse requests without a valid key with 401 when API_KEY is set."""
 
     def __init__(self, app: ASGIApp):
         self.app = app
-        # Read here and not passed in: Ray Serve pickles the app with the
-        # arguments of its middleware.
+        # The keys are read here because the arguments of a middleware are
+        # pickled with the app in Ray Serve mode.
         self.keys = [key.encode() for key in configured_keys()]
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
@@ -87,7 +87,7 @@ class ApiKeyMiddleware:
         if key_sent:
             message = "The API key is not valid."
         else:
-            message = ("This service requires an API key. Send it in the header "
+            message = ("An API key is required. Send the key in the header "
                        "'Authorization: Bearer <key>' or 'X-API-Key: <key>'.")
         if scope["path"].startswith("/v1/"):
             content = {"error": {"message": message, "type": "invalid_request_error",
@@ -99,7 +99,7 @@ class ApiKeyMiddleware:
 
 
 def add_to_docs(app) -> None:
-    """Show the key in the API documentation, with the Authorize button."""
+    """Add the key and the Authorize button to the API documentation."""
     if not api_key_required():
         return
     plain = app.openapi

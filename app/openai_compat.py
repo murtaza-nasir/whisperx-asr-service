@@ -85,12 +85,12 @@ def create_openai_error(
 
 
 async def openai_validation_error_handler(request: Request, exc: RequestValidationError):
-    """Answer form/query validation failures on /v1 with the OpenAI envelope.
+    """Return validation errors on /v1 in the OpenAI error format.
 
-    FastAPI validates the endpoint parameters before the handler runs, so a
-    missing `model` or `file`, an unknown `response_format` or an
-    out-of-range `temperature` never reached `create_openai_error`. Every
-    other path (/asr, /jobs, /health, ...) keeps FastAPI's 422 contract.
+    The endpoint parameters are validated by FastAPI before the handler runs,
+    for example a missing `model` or `file`, an unknown `response_format` or
+    an out-of-range `temperature`. For every other path (/asr, /jobs, /health,
+    etc.), the response is the 422 of FastAPI.
     """
     if not request.url.path.startswith("/v1/"):
         return await request_validation_exception_handler(request, exc)
@@ -118,13 +118,11 @@ def resolve_timestamp_granularities(
 ) -> Union[List[str], JSONResponse]:
     """Read and validate `timestamp_granularities[]` from a raw multipart form.
 
-    Shared by the simple-mode and the Ray Serve OpenAI endpoints so both
-    reject the same values. Returns the de-duplicated granularities, or the
-    400 response to send back. An absent field defaults to ["segment"] for
-    `verbose_json`; a submitted empty value is invalid, not "not supplied".
-    The value check comes first so an invalid value is reported even when
-    the response format is also wrong. A field named without the brackets is
-    ignored like any other unknown field.
+    Shared by the simple-mode and the Ray Serve OpenAI endpoints. Returns the
+    de-duplicated granularities, or the 400 response. An absent field defaults
+    to ["segment"] for `verbose_json`; an empty value is invalid. The values
+    are checked before the response format. A field named without the brackets
+    is ignored like any other unknown field.
     """
     values = form_data.getlist(_TIMESTAMP_GRANULARITIES_PARAM)
     invalid = [v for v in values if v not in _ALLOWED_TIMESTAMP_GRANULARITIES]
@@ -140,8 +138,9 @@ def resolve_timestamp_granularities(
     if values and response_format != ResponseFormat.VERBOSE_JSON:
         return create_openai_error(
             400,
-            f"'{_TIMESTAMP_GRANULARITIES_PARAM}' requires response_format='verbose_json'; "
-            f"accepted values are {_ACCEPTED_TIMESTAMP_GRANULARITIES}",
+            f"'{_TIMESTAMP_GRANULARITIES_PARAM}' is accepted only with "
+            f"response_format='verbose_json'. Accepted values: "
+            f"{_ACCEPTED_TIMESTAMP_GRANULARITIES}.",
             param=_TIMESTAMP_GRANULARITIES_PARAM,
         )
 
@@ -276,9 +275,8 @@ async def process_audio(
         except InvalidModelError as e:
             return create_openai_error(400, str(e), param="model")
 
-        # An unsupported task or language is a client error, not a server
-        # one: refuse it here, before the upload is received or queued, with
-        # the parameter that is at fault.
+        # An unsupported task or language is a client error, refused before the
+        # upload is received or queued. The parameter is named in the error.
         try:
             task = validate_task(task)
             language = validate_language(language, task)

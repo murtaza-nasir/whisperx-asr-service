@@ -31,7 +31,7 @@ A simple ASR API service powered by WhisperX for transcription with speaker diar
 
 ## Limitations
 
-- **Not production-grade**: Basic error handling; an [API key](#api-key) can be required, but there are no user accounts
+- **Not production-grade**: Basic error handling and no user accounts. An [API key](#api-key) is optional.
 - **GPU required**: Needs an NVIDIA GPU; ~5GB VRAM covers the large models
 - **File size limits**: Large audio files (>1GB) can cause out-of-memory errors
 - **VRAM usage**: Memory consumption increases with file size and diarization
@@ -299,7 +299,7 @@ Once running, visit http://localhost:9000/docs for interactive API documentation
 | `min_speakers` | Integer | Auto | Minimum number of speakers |
 | `max_speakers` | Integer | Auto | Maximum number of speakers |
 
-`audio_file` is sent as a form field and every other parameter in the URL. Other form fields are ignored.
+`audio_file` is sent as a form field. All other parameters are sent in the URL, and form fields with their names are ignored.
 
 **Example Request (JSON output):**
 
@@ -585,7 +585,7 @@ curl -X POST "http://localhost:9000/asr?language=en&hotwords=Speakr,CTranslate2,
 
 The OpenAI-compatible endpoints (`/v1/audio/transcriptions`) also support a `hotwords` form field. If only `prompt` is provided, it is used as hotwords.
 
-With `response_format=verbose_json`, `timestamp_granularities[]` accepts `word` and `segment`, one value per field. Without it, segments are returned; with `word` alone, only `words`. Any other value is refused with HTTP 400. The name must include the `[]`.
+With `response_format=verbose_json`, the accepted values of `timestamp_granularities[]` are `word` and `segment`, one value per field. Segments are returned by default. When `word` is the only value, words are returned without segments. Any other value is refused with HTTP 400. A field named without the `[]` is ignored.
 
 A test script is included to verify hotwords with your own audio:
 
@@ -699,9 +699,9 @@ MODEL_KEEP_ALIVE_SECONDS=0
 # Sweep frequency (floor of 30 seconds)
 MODEL_EVICTION_INTERVAL_SECONDS=60
 
-# GPU cache cleanup after each transcription (default true). false saves
-# ~130 ms per request on short clips at the cost of a few hundred MB of idle
-# VRAM. See "Lower Latency for Short Requests" below.
+# GPU cache cleanup after each transcription (default true). With false, a
+# short request takes about 130 ms less, and idle VRAM use is a few hundred MB
+# higher. See "Lower Latency for Short Requests" below.
 # CLEAR_GPU_AFTER_TRANSCRIBE=true
 
 # Diarization hyperparameter tuning (optional, unset = model defaults).
@@ -756,20 +756,20 @@ The startup log shows the effective settings, for example `Models: default model
 
 ### Lower Latency for Short Requests
 
-After each transcription the service clears the GPU cache (`gc.collect()` and `torch.cuda.empty_cache()`). On short clips this takes about as long as the transcription itself. For latency-sensitive use, such as dictation through `/v1/audio/transcriptions`, it can be turned off:
+The GPU cache is cleared after each transcription (`gc.collect()` and `torch.cuda.empty_cache()`). For short clips, the cleanup takes about as long as the transcription. For uses where latency is important, such as dictation through `/v1/audio/transcriptions`, the cleanup can be turned off:
 
 ```bash
 CLEAR_GPU_AFTER_TRANSCRIBE=false
 ```
 
-Measured with `large-v3-turbo`, `float16`, on an RTX 5060 Ti (median of 5 requests, `language` set):
+The following times were measured with `large-v3-turbo` and `float16` on an RTX 5060 Ti (median of 5 requests, `language` set):
 
 | Clip | Default | `CLEAR_GPU_AFTER_TRANSCRIBE=false` |
 |------|---------|------------------------------------|
 | 2.5 s | 320 ms | 190 ms |
 | 9.2 s | 367 ms | 237 ms |
 
-The transcripts are identical. PyTorch keeps its cache between requests, so idle VRAM is a few hundred MB higher (about 2.7 GB instead of 2.3 GB in the test above) and stays there. Alignment, diarization and idle-model eviction still clear the cache as before; on a 63-minute meeting with diarization the output and peak VRAM were unchanged. Applies to the Whisper backend only.
+The transcripts are identical. The PyTorch cache is kept between requests, which raises idle VRAM use by a few hundred MB (about 2.7 GB instead of 2.3 GB in the test above). The cache is still cleared after alignment, after diarization and when an idle model is unloaded. For a 63-minute meeting with diarization, the output and the peak VRAM use were unchanged. The setting applies to the Whisper backend only.
 
 ### Serve Mode
 
@@ -1460,22 +1460,22 @@ The service supports formats that WhisperX can process (via FFmpeg):
 
 ### API Key
 
-By default, requests are accepted from every client that can reach the port. To require a key, create one and add it to `.env`:
+By default, requests are accepted without a key. To require a key, create one and add it to `.env`:
 
 ```bash
 echo "API_KEY=$(openssl rand -hex 32)" >> .env
 docker compose up -d
 ```
 
-Clients send the key in one of two headers, `Authorization: Bearer <key>` or `X-API-Key: <key>`:
+The key is sent in one of two headers, `Authorization: Bearer <key>` or `X-API-Key: <key>`:
 
 ```bash
 curl -X POST "http://localhost:9000/asr?language=en" \
-  -H "Authorization: Bearer $API_KEY" \
+  -H "Authorization: Bearer your-key" \
   -F "audio_file=@meeting.mp3"
 ```
 
-OpenAI clients send their API key in the first form, so the key is entered as the API key of the client:
+In an OpenAI client, enter the key as the API key of the client:
 
 ```python
 from openai import OpenAI
@@ -1483,12 +1483,12 @@ from openai import OpenAI
 client = OpenAI(base_url="http://localhost:9000/v1", api_key="your-key")
 ```
 
-- The key is required for every endpoint except `/`, `/health` and the documentation at `/docs`, `/redoc` and `/openapi.json`. In `/docs`, it is entered with the Authorize button.
-- `/health` reports `capabilities.api_key_required`, so a client can tell whether a key is needed.
-- Requests without a valid key are answered with 401 before the upload is read, and written to the log with the client address.
-- Several keys are separated by commas (`API_KEY=key-one,key-two`), for one key per client, or to replace a key: add the new key, change the clients, then remove the old one.
-- For Prometheus, `/metrics` needs `authorization: {credentials: your-key}` in the scrape configuration.
-- The key is sent in clear text over HTTP. Outside a trusted network, put the service behind a reverse proxy with HTTPS.
+- The key is required for every endpoint except `/`, `/health` and the documentation at `/docs`, `/redoc` and `/openapi.json`. In `/docs`, enter the key with the Authorize button.
+- The field `capabilities.api_key_required` in the `/health` response is `true` when a key is required.
+- Requests without a valid key are refused with 401 before the upload is read. They are written to the log with the client address.
+- Several keys can be configured, separated by commas (`API_KEY=key-one,key-two`), for example one key per client. To replace a key, add the new key, change the clients, then remove the old key. Run `docker compose up -d` after each change to `.env`.
+- For Prometheus, add `authorization: {credentials: your-key}` to the scrape configuration of `/metrics`.
+- Over HTTP, the key is sent in clear text. Outside a trusted network, put the service behind a reverse proxy with HTTPS.
 
 ### Network Access
 
@@ -1497,7 +1497,7 @@ If exposing to a network:
 - Consider putting behind a reverse proxy
 - Store HF_TOKEN securely (use `.env` file, not hardcoded)
 
-Any client with a valid API key can read a job whose id it knows. Without `API_KEY`, the job id is the only protection of a transcript. Ids are 128 random bits. `GET /jobs` would make them enumerable, so that listing is off unless `JOBS_LIST_ENABLED` is set; the job counts in `/health` carry no ids. Set `ASYNC_JOBS_ENABLED=false` to remove the API altogether.
+The transcript of an asynchronous job can be read with its job id, and with a valid API key when `API_KEY` is set. Job ids are 128 random bits. All of them would be visible in the listing at `GET /jobs`, which is therefore off unless `JOBS_LIST_ENABLED` is set. The job counts in `/health` do not include ids. Set `ASYNC_JOBS_ENABLED=false` to turn the job API off.
 
 ## Maintenance
 
@@ -1600,21 +1600,22 @@ For issues and questions:
 
 **Upgrade notes**
 
-- Requests to `/v1` with a missing or invalid parameter are answered with 400 and the OpenAI error format, where 422 was used before.
-- Invalid values that were ignored or answered with 500 are now refused with 400: `timestamp_granularities[]` other than `word` and `segment`, and an unknown `task` or `language`.
+- Requests to `/v1` with a missing or invalid parameter are now refused with 400 in the OpenAI error format. The status was 422 before.
+- An unknown `task` or `language` is now refused with 400. The status was 500 before.
+- Values of `timestamp_granularities[]` other than `word` and `segment` are now refused with 400. They were ignored before.
 
 **New**
 
 - **API key:** with `API_KEY` set, a key is required for every endpoint except `/`, `/health` and the documentation. Several keys can be configured. By default, no key is required. See [API Key](#api-key).
-- **Shorter requests for short clips:** with `CLEAR_GPU_AFTER_TRANSCRIBE=false`, the GPU cache is not cleared after each transcription. The default is unchanged.
+- **Lower latency for short clips:** with `CLEAR_GPU_AFTER_TRANSCRIBE=false`, the GPU cache is not cleared after each transcription. The default is unchanged.
 
 **Fixes**
 
-- **Word timestamps in quiet recordings:** for languages with a Wav2Vec2 alignment model from Hugging Face, such as Dutch, Russian and Chinese, the audio was not normalized as the model requires, and the word times were inaccurate at low volume.
+- **Word timestamps in quiet recordings:** for languages with a Wav2Vec2 alignment model from Hugging Face, such as Dutch, Russian and Chinese, the audio was not normalized for the model. The word timestamps were therefore inaccurate at low volume.
 - An unsupported `output_format`, `task` or `language` is refused before the upload is processed.
 - The size limit is applied to `POST /jobs` before the upload is read.
 - A cancelled request is no longer counted as waiting in `/queue-metrics`.
-- The `/asr` examples in the documentation sent parameters as form fields, which are ignored. The parameters are now in the URL.
+- In the `/asr` examples of the documentation, the parameters were sent as form fields, which are ignored. The parameters are now in the URL.
 
 ### v0.5.2 (2026-12-22)
 

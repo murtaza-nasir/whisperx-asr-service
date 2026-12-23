@@ -639,7 +639,7 @@ docker compose logs --tail=10
 
 ## Security Notes
 
-By default, no authentication is required. Set `API_KEY` in `.env` to require a key from every client; see "API Key" in the README.
+By default, requests are accepted without a key. To require a key, set `API_KEY` in `.env` (see "API Key" in the README).
 
 Basic protection:
 ```bash

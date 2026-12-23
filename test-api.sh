@@ -5,7 +5,7 @@
 HOST=${1:-"localhost"}
 PORT=${2:-"9000"}
 BASE_URL="http://${HOST}:${PORT}"
-# Set API_KEY in the environment when the service requires a key.
+# Set API_KEY in the environment when a key is required.
 AUTH=()
 [ -n "${API_KEY}" ] && AUTH=(-H "Authorization: Bearer ${API_KEY}")
 

@@ -1,4 +1,4 @@
-"""API_KEY: which requests need a key, and how one without it is answered."""
+"""API_KEY: the requests that require a key, and the response without one."""
 
 import asyncio
 import io
@@ -106,7 +106,7 @@ def test_the_body_of_a_refused_request_is_not_read(monkeypatch):
 
 def test_a_setting_without_a_key_stops_the_start(monkeypatch):
     monkeypatch.setenv("API_KEY", " , ")
-    with pytest.raises(ValueError, match="holds no key"):
+    with pytest.raises(ValueError, match="only commas"):
         auth.configured_keys()
 
 

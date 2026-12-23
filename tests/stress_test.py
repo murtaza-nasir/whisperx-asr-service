@@ -39,7 +39,7 @@ import requests
 # Configuration
 # ---------------------------------------------------------------------------
 DEFAULT_URL = "http://localhost:9000"
-# Set API_KEY in the environment when the service requires a key.
+# Set API_KEY in the environment when a key is required.
 AUTH = {"Authorization": f"Bearer {os.environ['API_KEY']}"} if os.getenv("API_KEY") else {}
 TEST_FILES_DIR = Path(__file__).parent.parent / "testfiles"
 

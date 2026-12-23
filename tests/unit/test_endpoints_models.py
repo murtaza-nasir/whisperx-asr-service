@@ -257,7 +257,7 @@ def test_openai_rejects_invalid_timestamp_granularities(
 
 @pytest.mark.parametrize("path", OPENAI_PATHS)
 def test_openai_ignores_timestamp_granularities_without_brackets(client_for, path):
-    """Some clients send this name; it was never read and is no error."""
+    """A field with this name is ignored, as in earlier versions."""
     client, seen = client_for(PRELOAD_MODEL="")
     r = client.post(path, data={"model": "whisper-1", "response_format": "json"},
                     files={"file": ("a.wav", io.BytesIO(b"RIFF0000WAVE"), "audio/wav"),
@@ -330,7 +330,7 @@ def test_transcriptions_rejects_invalid_language_with_openai_error(client_for):
 @pytest.mark.parametrize("backend", ["qwen3", "external"])
 @pytest.mark.parametrize("language", ["fil", "English"])
 def test_other_backends_get_the_language_as_sent(client_for, backend, language):
-    """Whisper's list does not apply to them; a translation runs on Whisper."""
+    """The language list of Whisper applies to translation only."""
     client, seen = client_for(PRELOAD_MODEL="", ASR_BACKEND=backend)
     r = client.post(f"/asr?language={language}", files=_audio())
     assert r.status_code == 200, r.text

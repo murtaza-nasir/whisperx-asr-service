@@ -100,12 +100,11 @@ MODEL_EVICTION_INTERVAL_SECONDS = max(
     30, _env_int("MODEL_EVICTION_INTERVAL_SECONDS", 60)
 )
 
-# GPU cache cleanup after each Whisper transcription (issue #35). On by
-# default. For short requests, gc.collect() + torch.cuda.empty_cache() take
-# about as long as the transcription itself (~130 ms on an RTX 5060 Ti), so
-# low-latency setups can turn it off; PyTorch then keeps its cache between
-# requests (a few hundred MB more VRAM at idle). Alignment, diarization and
-# idle-model eviction keep their own cleanup. Unset or empty means on.
+# GPU cache cleanup after each Whisper transcription (issue #35). Unset or
+# empty means on. For short requests, gc.collect() + torch.cuda.empty_cache()
+# take about as long as the transcription (~130 ms on an RTX 5060 Ti). When the
+# cleanup is off, idle VRAM use is a few hundred MB higher. The cleanup after
+# alignment, diarization and idle-model eviction is not affected.
 CLEAR_GPU_AFTER_TRANSCRIBE = os.getenv(
     "CLEAR_GPU_AFTER_TRANSCRIBE", ""
 ).strip().lower() not in ("0", "false", "no", "off")
@@ -266,8 +265,8 @@ class InvalidLanguageError(ValueError):
     """A requested language code the engine does not accept (HTTP 400)."""
 
 
-# Used when the lists cannot be read from faster-whisper, whose names for them
-# are internal.
+# Used when the lists cannot be read from faster-whisper, where their names are
+# internal.
 _FALLBACK_TASKS = ("transcribe", "translate")
 _FALLBACK_LANGUAGE_CODES = (
     "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs",
@@ -301,8 +300,8 @@ def engine_language_codes() -> Tuple[str, ...]:
 
 
 def validate_task(task: Optional[str]) -> str:
-    """The task to run; empty means transcribe. An unknown one raises
-    InvalidTaskError, which the endpoints return as HTTP 400."""
+    """The task to run; empty means transcribe. InvalidTaskError is raised for
+    an unknown task and returned by the endpoints as HTTP 400."""
     name = (task or "").strip() or "transcribe"
     if name not in engine_tasks():
         raise InvalidTaskError(
@@ -314,10 +313,10 @@ def validate_task(task: Optional[str]) -> str:
 def validate_language(language: Optional[str], task: str = "transcribe") -> Optional[str]:
     """The language to use; empty means auto-detection (None).
 
-    For Whisper, a code it does not know raises InvalidLanguageError, which
-    the endpoints return as HTTP 400. The qwen3 and external backends have
-    their own languages and also take names, so theirs are passed on. A
-    translation always runs on Whisper.
+    For Whisper, InvalidLanguageError is raised for an unknown code and returned
+    by the endpoints as HTTP 400. For the qwen3 and external backends, the value
+    is not checked: other languages are supported there, also by name. Whisper
+    is always used for translation.
     """
     code = (language or "").strip()
     if not code:

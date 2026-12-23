@@ -1,8 +1,9 @@
-"""Honor HuggingFace Wav2Vec2 preprocessing at the alignment model boundary.
+"""Normalize the input of Hugging Face Wav2Vec2 alignment models.
 
-WhisperX slices the audio into segment windows but calls the CTC model directly,
-bypassing its feature extractor. Normalizing here preserves those windows and
-leaves the audio used by transcription and diarization untouched.
+In whisperx.align, each segment window is passed to the CTC model without the
+feature extractor, and therefore without the normalization the model was trained
+with. The windows are normalized here. The audio for transcription and
+diarization is not changed.
 """
 
 from __future__ import annotations
@@ -39,11 +40,11 @@ class NormalizedAlignmentModel:
 
 
 def prepare_alignment_model(model, metadata: dict, cache_dir: str):
-    """Read the model's cached contract once; other backends pass through.
+    """Wrap a Wav2Vec2 model when its feature extractor specifies normalization.
 
-    WhisperX has already loaded the processor from this cache. Missing or invalid
-    metadata is an alignment error, handled by the pipeline's existing fallback,
-    rather than permission to silently bypass required normalization.
+    Other models are returned unchanged. The feature extractor is read from the
+    cache, where WhisperX stored it. When it is missing or invalid, an error is
+    raised, and the transcript is returned without word timestamps.
     """
     if metadata.get("type") != "huggingface":
         return model
