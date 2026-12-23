@@ -14,7 +14,7 @@ from fastapi import FastAPI, File, UploadFile, Query, HTTPException, Header
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
-from app import cancellation
+from app import auth, cancellation
 from app.version import __version__
 from app.pipeline import (
     _env_int,
@@ -107,6 +107,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(MaxUploadSizeMiddleware, max_file_size_mb=MAX_FILE_SIZE_MB)
+# Added last, so it runs first.
+app.add_middleware(auth.ApiKeyMiddleware)
+auth.add_to_docs(app)
 
 
 def _run_pipeline_on_file(pcm_path, **kwargs):
@@ -152,6 +155,7 @@ def get_jobs() -> JobManager:
 logger.info(f"WhisperX ASR Service v{__version__} initialized on device: {DEVICE}")
 logger.info(f"Compute type: {COMPUTE_TYPE}, Batch size: {BATCH_SIZE}")
 logger.info(f"Models: {describe_model_settings()}; serve mode: {SERVE_MODE}")
+logger.info(f"API key: {auth.describe()}")
 
 
 @app.get("/")

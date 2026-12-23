@@ -51,6 +51,8 @@ services:
       - ALLOWED_MODELS=${ALLOWED_MODELS:-}
       - MAX_LOADED_MODELS=${MAX_LOADED_MODELS:-}
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-1000}
+      # Required from clients when set (see README "API Key")
+      - API_KEY=${API_KEY:-}
       # Admission control by audio length (0 = off; see README "Long Files and Overload")
       - MAX_AUDIO_SECONDS=${MAX_AUDIO_SECONDS:-0}
       - MAX_INFLIGHT_AUDIO_SECONDS=${MAX_INFLIGHT_AUDIO_SECONDS:-0}

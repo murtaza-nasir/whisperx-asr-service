@@ -34,6 +34,7 @@ import shutil
 import time
 from typing import Any, Dict, List, Optional
 
+from app import auth
 import app.audio_io as audio_io
 
 logger = logging.getLogger(__name__)
@@ -136,6 +137,7 @@ def capabilities() -> dict:
     """Advertised in /health and / so a client can detect this surface."""
     enabled = async_jobs_enabled()
     return {
+        "api_key_required": auth.api_key_required(),
         "async_jobs": enabled,
         "jobs_api_version": JOBS_API_VERSION if enabled else None,
         "dedupe": enabled,

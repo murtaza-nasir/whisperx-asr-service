@@ -47,6 +47,7 @@ from app.pipeline import (
     _env_int,
     _whisper_models as loaded_models,
 )
+from app import auth
 from app import metrics as prom_metrics
 import app.health as health_mod
 import app.openai_compat as openai_compat
@@ -124,6 +125,7 @@ RAY_TMPDIR = os.getenv("RAY_TMPDIR") or ""
 # Model names are resolved by app.pipeline.resolve_model_name, shared with
 # the simple-mode endpoints.
 logger.info(f"Models: {describe_model_settings()}")
+logger.info(f"API key: {auth.describe()}")
 
 def _build_available_models():
     """
@@ -161,6 +163,9 @@ fastapi_app = FastAPI(
     version=__version__,
 )
 fastapi_app.add_middleware(MaxUploadSizeMiddleware, max_file_size_mb=MAX_FILE_SIZE_MB)
+# Added last, so it runs first.
+fastapi_app.add_middleware(auth.ApiKeyMiddleware)
+auth.add_to_docs(fastapi_app)
 # Same /v1 validation contract as simple mode (see openai_compat); /asr keeps
 # FastAPI's 422.
 from app.openai_compat import openai_validation_error_handler

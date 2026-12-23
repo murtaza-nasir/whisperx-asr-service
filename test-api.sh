@@ -5,6 +5,9 @@
 HOST=${1:-"localhost"}
 PORT=${2:-"9000"}
 BASE_URL="http://${HOST}:${PORT}"
+# Set API_KEY in the environment when the service requires a key.
+AUTH=()
+[ -n "${API_KEY}" ] && AUTH=(-H "Authorization: Bearer ${API_KEY}")
 
 echo "========================================"
 echo "WhisperX ASR API Test Script"
@@ -50,7 +53,7 @@ if [ -f "$3" ]; then
     echo "---------------------------"
     echo "Testing with file: $3"
 
-    response=$(curl -s -X POST "${BASE_URL}/asr?language=en&model=small&output_format=json&enable_diarization=false" \
+    response=$(curl -s "${AUTH[@]}" -X POST "${BASE_URL}/asr?language=en&model=small&output_format=json&enable_diarization=false" \
         -F "audio_file=@$3")
 
     if [ $? -eq 0 ]; then

@@ -31,7 +31,7 @@ A simple ASR API service powered by WhisperX for transcription with speaker diar
 
 ## Limitations
 
-- **Not production-grade**: Basic error handling, no authentication
+- **Not production-grade**: Basic error handling; an [API key](#api-key) can be required, but there are no user accounts
 - **GPU required**: Needs an NVIDIA GPU; ~5GB VRAM covers the large models
 - **File size limits**: Large audio files (>1GB) can cause out-of-memory errors
 - **VRAM usage**: Memory consumption increases with file size and diarization
@@ -1458,14 +1458,46 @@ The service supports formats that WhisperX can process (via FFmpeg):
 
 ## Security Notes
 
-**This service has NO built-in authentication or security features.**
+### API Key
+
+By default, requests are accepted from every client that can reach the port. To require a key, create one and add it to `.env`:
+
+```bash
+echo "API_KEY=$(openssl rand -hex 32)" >> .env
+docker compose up -d
+```
+
+Clients send the key in one of two headers, `Authorization: Bearer <key>` or `X-API-Key: <key>`:
+
+```bash
+curl -X POST "http://localhost:9000/asr?language=en" \
+  -H "Authorization: Bearer $API_KEY" \
+  -F "audio_file=@meeting.mp3"
+```
+
+OpenAI clients send their API key in the first form, so the key is entered as the API key of the client:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:9000/v1", api_key="your-key")
+```
+
+- The key is required for every endpoint except `/`, `/health` and the documentation at `/docs`, `/redoc` and `/openapi.json`. In `/docs`, it is entered with the Authorize button.
+- `/health` reports `capabilities.api_key_required`, so a client can tell whether a key is needed.
+- Requests without a valid key are answered with 401 before the upload is read, and written to the log with the client address.
+- Several keys are separated by commas (`API_KEY=key-one,key-two`), for one key per client, or to replace a key: add the new key, change the clients, then remove the old one.
+- For Prometheus, `/metrics` needs `authorization: {credentials: your-key}` in the scrape configuration.
+- The key is sent in clear text over HTTP. Outside a trusted network, put the service behind a reverse proxy with HTTPS.
+
+### Network Access
 
 If exposing to a network:
 - Use firewall rules to restrict access
 - Consider putting behind a reverse proxy
 - Store HF_TOKEN securely (use `.env` file, not hardcoded)
 
-Because there is no authentication, a job id is the only thing standing between a request and the transcript it belongs to. Ids are 128 random bits. `GET /jobs` would make them enumerable, so that listing is off unless `JOBS_LIST_ENABLED` is set; the job counts in `/health` carry no ids. Set `ASYNC_JOBS_ENABLED=false` to remove the API altogether, and put the service behind a proxy that authenticates.
+Any client with a valid API key can read a job whose id it knows. Without `API_KEY`, the job id is the only protection of a transcript. Ids are 128 random bits. `GET /jobs` would make them enumerable, so that listing is off unless `JOBS_LIST_ENABLED` is set; the job counts in `/health` carry no ids. Set `ASYNC_JOBS_ENABLED=false` to remove the API altogether.
 
 ## Maintenance
 

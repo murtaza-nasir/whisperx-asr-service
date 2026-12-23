@@ -39,6 +39,8 @@ import requests
 # Configuration
 # ---------------------------------------------------------------------------
 DEFAULT_URL = "http://localhost:9000"
+# Set API_KEY in the environment when the service requires a key.
+AUTH = {"Authorization": f"Bearer {os.environ['API_KEY']}"} if os.getenv("API_KEY") else {}
 TEST_FILES_DIR = Path(__file__).parent.parent / "testfiles"
 
 
@@ -154,7 +156,7 @@ def send_asr_request(
     try:
         with open(file_path, "rb") as f:
             files = {"audio_file": (file_path.name, f, "audio/mpeg")}
-            resp = requests.post(url, params=params, files=files, timeout=600)
+            resp = requests.post(url, params=params, files=files, headers=AUTH, timeout=600)
         elapsed = time.perf_counter() - start
 
         result = RequestResult(
@@ -203,7 +205,7 @@ def send_openai_request(
                 "model": model,
                 "response_format": response_format,
             }
-            resp = requests.post(url, data=data, files=files, timeout=600)
+            resp = requests.post(url, data=data, files=files, headers=AUTH, timeout=600)
         elapsed = time.perf_counter() - start
 
         result = RequestResult(

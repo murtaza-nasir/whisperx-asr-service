@@ -639,7 +639,7 @@ docker compose logs --tail=10
 
 ## Security Notes
 
-**This service has NO authentication or security features.**
+By default, no authentication is required. Set `API_KEY` in `.env` to require a key from every client; see "API Key" in the README.
 
 Basic protection:
 ```bash
@@ -650,7 +650,7 @@ sudo ufw deny 9000/tcp
 # Store HF_TOKEN in .env file, not hardcoded
 ```
 
-For internet exposure, you'll need to add your own reverse proxy and authentication.
+For internet exposure, set `API_KEY` and put the service behind a reverse proxy with HTTPS.
 
 ---
 
