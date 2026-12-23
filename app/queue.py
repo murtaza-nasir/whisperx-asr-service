@@ -59,8 +59,11 @@ async def run_in_queue(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any
     _requests_queued += 1
     logger.debug(f"Queue: {_requests_queued} waiting, {_requests_in_flight} in flight")
 
-    await sem.acquire()
-    _requests_queued -= 1
+    try:
+        await sem.acquire()
+    finally:
+        # Also when the request is cancelled while it waits.
+        _requests_queued -= 1
     _requests_in_flight += 1
     try:
         loop = asyncio.get_running_loop()
