@@ -1596,6 +1596,26 @@ For issues and questions:
 
 ## Changelog
 
+### Unreleased
+
+**Upgrade notes**
+
+- Requests to `/v1` with a missing or invalid parameter are answered with 400 and the OpenAI error format, where 422 was used before.
+- Invalid values that were ignored or answered with 500 are now refused with 400: `timestamp_granularities[]` other than `word` and `segment`, and an unknown `task` or `language`.
+
+**New**
+
+- **API key:** with `API_KEY` set, a key is required for every endpoint except `/`, `/health` and the documentation. Several keys can be configured. By default, no key is required. See [API Key](#api-key).
+- **Shorter requests for short clips:** with `CLEAR_GPU_AFTER_TRANSCRIBE=false`, the GPU cache is not cleared after each transcription. The default is unchanged.
+
+**Fixes**
+
+- **Word timestamps in quiet recordings:** for languages with a Wav2Vec2 alignment model from Hugging Face, such as Dutch, Russian and Chinese, the audio was not normalized as the model requires, and the word times were inaccurate at low volume.
+- An unsupported `output_format`, `task` or `language` is refused before the upload is processed.
+- The size limit is applied to `POST /jobs` before the upload is read.
+- A cancelled request is no longer counted as waiting in `/queue-metrics`.
+- The `/asr` examples in the documentation sent parameters as form fields, which are ignored. The parameters are now in the URL.
+
 ### v0.5.2 (2026-12-22)
 
 **Upgrade notes**
