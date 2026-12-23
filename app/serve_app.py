@@ -53,7 +53,7 @@ import app.openai_compat as openai_compat
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
 from app.audio_io import JOB_DIR, UploadTooLarge, AudioDecodeError
 import app.jobs as jobs_mod
-from app.response_format import format_asr_response
+from app.response_format import OUTPUT_FORMATS, format_asr_response
 from app.job_runner import (
     JobManager,
     disabled_response,
@@ -640,6 +640,11 @@ class ASRIngress:
                 should_diarize = True
             if return_speaker_embeddings is None:
                 return_speaker_embeddings = False
+            if output_format not in OUTPUT_FORMATS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Unsupported output format: {output_format}",
+                )
 
             async with admitted_job(audio_file, self._admission, MAX_FILE_SIZE_MB) as job:
                 prom_metrics.AUDIO_SIZE_MB.observe(job.size_mb)
