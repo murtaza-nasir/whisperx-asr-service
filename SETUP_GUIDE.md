@@ -434,25 +434,15 @@ Create a test audio file or use an existing one:
 
 ```bash
 # Test with a simple MP3 file
-curl -X POST http://localhost:9000/asr \
-  -F "audio_file=@test.mp3" \
-  -F "language=en" \
-  -F "model=small" \
-  -F "output_format=json" \
-  -F "enable_diarization=false"
+curl -X POST "http://localhost:9000/asr?language=en&model=small&output_format=json&enable_diarization=false" \
+  -F "audio_file=@test.mp3"
 ```
 
 ### Step 3: Test with Diarization
 
 ```bash
-curl -X POST http://localhost:9000/asr \
-  -F "audio_file=@meeting.mp3" \
-  -F "language=en" \
-  -F "model=small" \
-  -F "output_format=json" \
-  -F "enable_diarization=true" \
-  -F "min_speakers=2" \
-  -F "max_speakers=4"
+curl -X POST "http://localhost:9000/asr?language=en&model=small&output_format=json&enable_diarization=true&min_speakers=2&max_speakers=4" \
+  -F "audio_file=@meeting.mp3"
 ```
 
 ### Step 3.5: Test an Asynchronous Job

@@ -50,12 +50,8 @@ if [ -f "$3" ]; then
     echo "---------------------------"
     echo "Testing with file: $3"
 
-    response=$(curl -s -X POST "${BASE_URL}/asr" \
-        -F "audio_file=@$3" \
-        -F "language=en" \
-        -F "model=small" \
-        -F "output_format=json" \
-        -F "enable_diarization=false")
+    response=$(curl -s -X POST "${BASE_URL}/asr?language=en&model=small&output_format=json&enable_diarization=false" \
+        -F "audio_file=@$3")
 
     if [ $? -eq 0 ]; then
         echo "✓ Transcription successful"

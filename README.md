@@ -217,9 +217,8 @@ The service will be available at `http://localhost:9000`
 curl http://localhost:9000/health
 
 # Test transcription
-curl -X POST http://localhost:9000/asr \
-  -F "audio_file=@your_audio.mp3" \
-  -F "language=en"
+curl -X POST "http://localhost:9000/asr?language=en" \
+  -F "audio_file=@your_audio.mp3"
 ```
 
 ---
@@ -300,27 +299,20 @@ Once running, visit http://localhost:9000/docs for interactive API documentation
 | `min_speakers` | Integer | Auto | Minimum number of speakers |
 | `max_speakers` | Integer | Auto | Maximum number of speakers |
 
+`audio_file` is sent as a form field and every other parameter in the URL. Other form fields are ignored.
+
 **Example Request (JSON output):**
 
 ```bash
-curl -X POST http://localhost:9000/asr \
-  -F "audio_file=@meeting.mp3" \
-  -F "language=en" \
-  -F "model=large-v3" \
-  -F "output_format=json" \
-  -F "diarize=true" \
-  -F "min_speakers=2" \
-  -F "max_speakers=5"
+curl -X POST "http://localhost:9000/asr?language=en&model=large-v3&output_format=json&diarize=true&min_speakers=2&max_speakers=5" \
+  -F "audio_file=@meeting.mp3"
 ```
 
 **Example Request (SRT subtitles):**
 
 ```bash
-curl -X POST http://localhost:9000/asr \
-  -F "audio_file=@video.mp4" \
-  -F "language=en" \
-  -F "output_format=srt" \
-  -F "diarize=false"
+curl -X POST "http://localhost:9000/asr?language=en&output_format=srt&diarize=false" \
+  -F "audio_file=@video.mp4"
 ```
 
 **Example Response (JSON):**
@@ -486,10 +478,8 @@ Jobs are kept across a restart of the container. A finished job stays fetchable 
 When you know the exact number of speakers, use `num_speakers` for more accurate diarization:
 
 ```bash
-curl -X POST http://localhost:9000/asr \
-  -F "audio_file=@interview.mp3" \
-  -F "num_speakers=2" \
-  -F "diarize=true"
+curl -X POST "http://localhost:9000/asr?num_speakers=2&diarize=true" \
+  -F "audio_file=@interview.mp3"
 ```
 
 This overrides `min_speakers` and `max_speakers` and typically provides better accuracy than range-based detection.
@@ -1302,9 +1292,8 @@ This service can run completely offline after an initial setup with internet acc
 1. Start the container with internet access
 2. Run at least one transcription request with diarization enabled to cache all models:
    ```bash
-   curl -X POST http://localhost:9000/asr \
-     -F "audio_file=@test.mp3" \
-     -F "diarize=true"
+   curl -X POST "http://localhost:9000/asr?diarize=true" \
+     -F "audio_file=@test.mp3"
    ```
 3. This downloads and caches:
    - Whisper model (e.g., large-v3)
