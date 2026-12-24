@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+**Upgrade notes**
+
+- `MAX_QUEUE_SIZE` now takes effect in simple mode (breaking change): in a burst of more than 32 waiting synchronous requests (the default; requests already running do not count), further requests are refused at once with a retryable 503 (`queue_full`) instead of waiting without bound. Set `MAX_QUEUE_SIZE=0` (or a negative value) to restore the previous unbounded behaviour. Asynchronous jobs are unchanged: they are exempt, as before, and remain bounded by `MAX_ASYNC_JOBS`. Ray Serve mode is unchanged.
+
 ### v0.6.0 (2026-12-24)
 
 **Upgrade notes**
