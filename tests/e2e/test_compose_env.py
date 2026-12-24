@@ -65,6 +65,45 @@ def test_a_key_missing_from_env_arrives_empty(tmp_path):
     assert env["BATCH_SIZE"] == "16"        # ${BATCH_SIZE:-16}
 
 
+def test_service_env_file_is_loaded_and_environment_wins(tmp_path):
+    (tmp_path / ".env").write_text(
+        "EXTRA=from_file\nSHARED=from_file\nREMOVED=from_file\n", encoding="utf-8")
+    interp = tmp_path / "interp.env"
+    interp.write_text("SHARED=from_interpolation\n", encoding="utf-8")
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text(
+        "services:\n"
+        "  whisperx-asr:\n"
+        "    env_file:\n"
+        "      - path: .env\n"
+        "        required: false\n"
+        "    environment:\n"
+        "      - SHARED=${SHARED:-fallback}\n"
+        "      - REMOVED\n"
+        "      - ONLY=${ONLY:-x}\n", encoding="utf-8")
+    env = parse_compose_environment(compose_file=str(compose), env_file=str(interp))
+    assert env["EXTRA"] == "from_file"
+    assert env["SHARED"] == "from_interpolation"
+    assert "REMOVED" not in env
+    assert env["ONLY"] == "x"
+
+
+def test_missing_optional_env_file_is_ignored(tmp_path):
+    interp = tmp_path / "interp.env"
+    interp.write_text("DEVICE=gpu\n", encoding="utf-8")
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text(
+        "services:\n"
+        "  whisperx-asr:\n"
+        "    env_file:\n"
+        "      - path: .env\n"
+        "        required: false\n"
+        "    environment:\n"
+        "      - DEVICE=${DEVICE:-cuda}\n", encoding="utf-8")
+    env = parse_compose_environment(compose_file=str(compose), env_file=str(interp))
+    assert env == {"DEVICE": "gpu"}
+
+
 @pytest.mark.skipif(not _docker_compose_available(), reason="docker compose not available")
 @pytest.mark.parametrize("contents", [
     "HF_TOKEN=hf_x\nDEVICE=cuda\nCOMPUTE_TYPE=float16\nBATCH_SIZE=16\nPRELOAD_MODEL=large-v3\n",

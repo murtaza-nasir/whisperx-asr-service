@@ -168,15 +168,81 @@ def _service_environment_lines(compose_file: str, service: str):
     return lines
 
 
+def _service_env_files(compose_file, service):
+    """The service's `env_file:` entries as (path, required) pairs.
+
+    Paths are resolved relative to the compose file, as compose does.
+    """
+    entries = []
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        yaml = None
+    if yaml is not None:
+        with open(compose_file, encoding="utf-8") as handle:
+            data = yaml.safe_load(handle)
+        raw = (data.get("services", {}).get(service, {}) or {}).get("env_file", [])
+        if isinstance(raw, (str, dict)):
+            raw = [raw]
+        for item in raw or []:
+            if isinstance(item, dict):
+                if item.get("path"):
+                    entries.append([str(item["path"]), bool(item.get("required", True))])
+            else:
+                entries.append([str(item), True])
+        return [(path, required) for path, required in entries]
+
+    in_service = False
+    in_env_file = False
+    service_indent = env_indent = None
+    with open(compose_file, encoding="utf-8") as handle:
+        for raw_line in handle:
+            stripped = raw_line.strip()
+            indent = len(raw_line) - len(raw_line.lstrip())
+            if not stripped or stripped.startswith("#"):
+                continue
+            if re.match(rf"^{re.escape(service)}:\s*$", stripped):
+                in_service, service_indent = True, indent
+                continue
+            if in_service and indent <= service_indent:
+                break
+            if in_service and stripped == "env_file:":
+                in_env_file, env_indent = True, indent
+                continue
+            if in_env_file and indent <= env_indent:
+                in_env_file = False
+            if in_env_file:
+                if stripped.startswith("- "):
+                    item = stripped[2:].strip()
+                    if item.startswith("path:"):
+                        entries.append([item[5:].strip().strip("'\""), True])
+                    else:
+                        entries.append([item.strip("'\""), True])
+                elif entries and stripped.startswith("required:"):
+                    value = stripped.split(":", 1)[1].strip().lower()
+                    entries[-1][1] = value not in ("false", "no", "0", "")
+    return [(path, required) for path, required in entries]
+
+
 def parse_compose_environment(compose_file: str = DEFAULT_COMPOSE_FILE,
                               env_file: str = DEFAULT_ENV_FILE,
                               service: str = DEFAULT_SERVICE,
                               shell_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """Pure-Python equivalent of `docker compose config` for `environment:`."""
+    """Pure-Python equivalent of `docker compose config` for `env_file:` plus `environment:`."""
     variables = dict(parse_env_file(env_file)) if env_file else {}
     # Shell variables take precedence over the .env file, as in compose.
     variables.update(shell_env or {})
     result: Dict[str, str] = {}
+    # Variables from the service's env_file entries form the base;
+    # environment entries below override them, as in compose.
+    base = os.path.dirname(os.path.abspath(compose_file))
+    for path, required in _service_env_files(compose_file, service):
+        resolved = path if os.path.isabs(path) else os.path.join(base, path)
+        if not os.path.exists(resolved):
+            if required:
+                raise FileNotFoundError(f"env file not found: {resolved}")
+            continue
+        result.update(parse_env_file(resolved))
     for entry in _service_environment_lines(compose_file, service):
         if "=" in entry:
             key, value = entry.split("=", 1)
@@ -184,6 +250,9 @@ def parse_compose_environment(compose_file: str = DEFAULT_COMPOSE_FILE,
         elif entry in variables:
             # `- KEY` without a value passes the variable through only if set.
             result[entry] = variables[entry]
+        elif entry in result:
+            # An unset environment entry removes the env_file value, as in compose.
+            del result[entry]
     return result
 
 

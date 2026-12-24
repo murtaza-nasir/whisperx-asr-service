@@ -244,6 +244,11 @@ cp .env.example .env
 nano .env
 ```
 
+The compose files load `.env` into the container with `env_file`, so every
+variable set there reaches the service. Entries under `environment:` take
+precedence over the file and provide the defaults, and the file is optional:
+without it, only those defaults apply.
+
 ### 3. Build and Run
 
 **Using docker-compose.dev.yml (with live code mounting):**
