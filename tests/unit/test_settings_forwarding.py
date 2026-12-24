@@ -74,6 +74,46 @@ def test_every_setting_the_code_reads_is_forwarded(compose_file):
     )
 
 
+# Names that belong in .env.example although app/ does not read them
+# literally. Add a name here only with its reason:
+# - HF_HOME: read by the Hugging Face library; Compose derives it from
+#   CACHE_DIR, so this file documents it without it taking effect there.
+# - HF_HUB_OFFLINE: read by the Hugging Face library.
+# - RAY_DASHBOARD_PORT: only interpolated by Compose into the published
+#   port mapping; it is not passed to the container.
+TEMPLATE_ONLY = {"HF_HOME", "HF_HUB_OFFLINE", "RAY_DASHBOARD_PORT"}
+
+
+def template_settings():
+    """Every setting named in .env.example, active or commented out."""
+    found = set()
+    for line in (ROOT / ".env.example").read_text().splitlines():
+        match = re.match(r"([A-Z][A-Z0-9_]*)=", line.lstrip("# ").rstrip())
+        if match:
+            found.add(match.group(1))
+    return found
+
+
+def test_every_setting_the_code_reads_is_in_the_env_template():
+    """A setting missing from the template is undiscoverable to a user who
+    copies .env.example to .env, however well the Compose files forward it."""
+    missing = sorted(settings_read_by_the_code() - template_settings())
+    assert not missing, (
+        f".env.example does not document {missing}; a user copying it to "
+        ".env would never learn the setting exists"
+    )
+
+
+def test_every_template_setting_is_read_by_the_code():
+    """A template name nothing reads (and not allowlisted above with its
+    reason) promises an effect a value in .env cannot have."""
+    extra = sorted(template_settings() - settings_read_by_the_code() - TEMPLATE_ONLY)
+    assert not extra, (
+        f".env.example documents {extra}, which the code does not read; "
+        "remove it or allowlist it above with its reason"
+    )
+
+
 def test_the_batch_wait_defaults_to_zero_everywhere():
     """A group of requests at a stage is run one request at a time, so waiting
     to collect a group only delays the request that is already there.
