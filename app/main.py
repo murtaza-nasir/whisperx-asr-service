@@ -14,6 +14,12 @@ from fastapi import FastAPI, File, UploadFile, Query, HTTPException, Header
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
+from app.logging_setup import setup_logging, uvicorn_log_config_path
+
+# Configure logging before importing app.pipeline: importing it installs
+# fast_alignment, which may log at import time.
+setup_logging()
+
 from app import auth, cancellation
 from app.version import __version__
 from app.pipeline import (
@@ -66,14 +72,11 @@ from app.request_flow import (
 # Suppress pyannote pooling warnings about degrees of freedom
 warnings.filterwarnings("ignore", message=".*degrees of freedom is <= 0.*")
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-# uvicorn applies logging.config.dictConfig() before our basicConfig runs,
-# so set the "app" namespace level explicitly here.
-logging.getLogger("app").setLevel(logging.INFO)
+# Logging was configured above, before the pipeline import: one
+# handler/format for app, uvicorn, the ML libraries and warnings, level
+# from LOG_LEVEL. uvicorn is launched with app/uvicorn_log_config.json
+# (--log-config / log_config=) so it propagates to that handler instead of
+# printing its own "INFO: ..." lines.
 logger = logging.getLogger(__name__)
 
 MAX_FILE_SIZE_MB = _env_int("MAX_FILE_SIZE_MB", 1000)
@@ -589,4 +592,5 @@ app.add_exception_handler(RequestValidationError, openai_validation_error_handle
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=9000)
+    uvicorn.run(app, host="0.0.0.0", port=9000,
+                log_config=str(uvicorn_log_config_path()))

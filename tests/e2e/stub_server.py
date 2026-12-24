@@ -83,7 +83,8 @@ def main(argv=None):
         return 0
 
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", args.host, "--port", str(args.port)],
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", args.host, "--port", str(args.port),
+         "--log-config", os.path.join(REPO_ROOT, "app", "uvicorn_log_config.json")],
         cwd=REPO_ROOT, env=child_env,
     )
 
