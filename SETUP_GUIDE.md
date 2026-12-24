@@ -650,7 +650,7 @@ sudo ufw deny 9000/tcp
 # Store HF_TOKEN in .env file, not hardcoded
 ```
 
-For internet exposure, set `API_KEY` and put the service behind a reverse proxy with HTTPS.
+For internet exposure, set `API_KEY` and put the service behind a reverse proxy with HTTPS. Do not publish port 9000 directly: bind it to loopback and let the proxy be the only entry point. See [Reverse proxy with HTTPS](README.md#reverse-proxy-with-https) in the README Security Notes for complete Caddy and nginx examples, including body-size limits and timeouts.
 
 ---
 

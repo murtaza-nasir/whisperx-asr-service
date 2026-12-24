@@ -1490,12 +1490,139 @@ client = OpenAI(base_url="http://localhost:9000/v1", api_key="your-key")
 - For Prometheus, add `authorization: {credentials: your-key}` to the scrape configuration of `/metrics`.
 - Over HTTP, the key is sent in clear text. Outside a trusted network, put the service behind a reverse proxy with HTTPS.
 
-### Network Access
+### Reverse proxy with HTTPS
 
-If exposing to a network:
-- Use firewall rules to restrict access
-- Consider putting behind a reverse proxy
-- Store HF_TOKEN securely (use `.env` file, not hardcoded)
+Outside a trusted network, do not publish port 9000 directly. Bind the service to loopback on the host (`127.0.0.1:9000`) and let a reverse proxy on the same host be the only entry point, terminating HTTPS there. If exposing the service to a network, also restrict access with firewall rules, and store `HF_TOKEN` securely (use the `.env` file, not hardcoded values).
+
+In this deployment:
+
+- Set `API_KEY`. The examples assume a key is required. The proxy must forward the `Authorization` and `X-API-Key` headers unchanged and must not log them.
+- Align the proxy body-size limit and timeouts with the service. Proxy defaults (for example 1 MB and 60 seconds in nginx) will cut uploads and long transcriptions. The examples set the body limit to `MAX_FILE_SIZE_MB` (1000 MB by default) and the upload and response timeouts to 3600 seconds. If you change `MAX_FILE_SIZE_MB`, change the proxy limit to match.
+- Enable the admission limits described under [Configuration](#configuration). They are off by default, their limits are global rather than per-client, and a proxy rate limit is not a substitute for them. Suitable values depend on your model and GPU.
+- Replace `asr.lan` and the certificate paths with your own DNS name and the certificates issued by your operator or CA. With a public DNS name, Caddy can also obtain and renew certificates automatically instead of using the `tls` file paths shown below.
+
+The service itself sends no CORS headers and ignores `X-Forwarded-For`. The examples therefore overwrite `X-Forwarded-For` and `X-Real-IP` with the address of the connection at the proxy and discard any such headers sent by the client. The address seen by the service will be the proxy address; the real client address is only in the proxy access log.
+
+#### Caddy
+
+```caddyfile
+asr.lan {
+	tls /etc/caddy/tls/asr.lan.crt /etc/caddy/tls/asr.lan.key
+
+	request_body {
+		max_size 1000MB
+	}
+
+	# Optional CORS for one explicit browser origin. Uncomment to answer
+	# preflights at Caddy and add allowlist CORS headers to actual
+	# responses from that origin. Preflights need no API key; actual
+	# requests still do. Replace the placeholder origin with your own.
+	# @cors_preflight {
+	# 	method OPTIONS
+	# 	header Origin https://app.example.com
+	# }
+	# handle @cors_preflight {
+	# 	header Access-Control-Allow-Origin "https://app.example.com"
+	# 	header Access-Control-Allow-Methods "GET, POST, OPTIONS"
+	# 	header Access-Control-Allow-Headers "Authorization, X-API-Key, Content-Type"
+	# 	header Access-Control-Max-Age "86400"
+	# 	header Vary "Origin"
+	# 	respond "" 204
+	# }
+	# @cors_origin {
+	# 	header Origin https://app.example.com
+	# }
+	# header @cors_origin Access-Control-Allow-Origin "https://app.example.com"
+	# header @cors_origin Vary "Origin"
+
+	reverse_proxy 127.0.0.1:9000 {
+		header_up X-Forwarded-For {http.request.remote.host}
+		header_up X-Real-IP {http.request.remote.host}
+
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 3600s
+			read_timeout 3600s
+			write_timeout 3600s
+		}
+	}
+
+	log {
+		output file /var/log/caddy/asr-access.log
+	}
+}
+```
+
+#### nginx
+
+```nginx
+# nginx.conf
+events {}
+
+http {
+    # Optional request rate limiting per client IP. To enable it, uncomment
+    # this line and the limit_req lines in the location below. The rate and
+    # burst values are placeholders to adjust to your deployment.
+    # limit_req_zone $binary_remote_addr zone=asr:10m rate=10r/m;
+
+    # Optional CORS allowlist. To enable it, uncomment this map and the
+    # CORS block in the location below. Replace the placeholder origin
+    # with your own.
+    # map $http_origin $cors_allow_origin {
+    #     default "";
+    #     "https://app.example.com" "https://app.example.com";
+    # }
+
+    server {
+        listen 443 ssl;
+        server_name asr.lan;
+
+        ssl_certificate /etc/nginx/tls/asr.lan.crt;
+        ssl_certificate_key /etc/nginx/tls/asr.lan.key;
+
+        # Match MAX_FILE_SIZE_MB (1000 MB by default).
+        client_max_body_size 1000m;
+
+        access_log /var/log/nginx/asr-access.log;
+
+        location / {
+            # Optional; see limit_req_zone above.
+            # limit_req zone=asr burst=5 nodelay;
+            # limit_req_status 429;
+
+            # Optional CORS. Uncomment to answer preflights at nginx and
+            # add allowlist CORS headers to actual responses. Preflights
+            # need no API key; actual requests still do.
+            # if ($request_method = 'OPTIONS') {
+            #     add_header 'Access-Control-Allow-Origin' $cors_allow_origin always;
+            #     add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
+            #     add_header 'Access-Control-Allow-Headers' 'Authorization, X-API-Key, Content-Type' always;
+            #     add_header 'Access-Control-Max-Age' '86400' always;
+            #     add_header 'Content-Length' '0' always;
+            #     return 204;
+            # }
+            # add_header 'Access-Control-Allow-Origin' $cors_allow_origin always;
+            # add_header 'Vary' 'Origin' always;
+
+            proxy_pass http://127.0.0.1:9000;
+            proxy_set_header Host $host;
+            proxy_set_header Authorization $http_authorization;
+            proxy_set_header X-API-Key $http_x_api_key;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-Proto $scheme;
+
+            proxy_connect_timeout 10s;
+            proxy_send_timeout 3600s;
+            proxy_read_timeout 3600s;
+        }
+    }
+}
+```
+
+Rate limiting at the proxy is optional hardening. nginx can do it with the commented `limit_req` lines above. Caddy core has no rate limiting; the third-party module requires a custom build, so no Caddy rate-limit configuration is shown.
+
+Two security details remain with this setup. With `API_KEY` set, `/`, `/health`, `/docs`, `/redoc` and `/openapi.json` are still served without a key. If your LAN is not fully trusted, restrict the documentation paths at the proxy as well. CORS is likewise optional in these examples. The commented CORS blocks in both proxies show, for one explicit placeholder origin (`https://app.example.com`; replace it with your own, never `*` together with authentication headers), how the proxy can answer preflights without an API key and add allowlist CORS headers to actual responses. Actual requests still require a valid API key, and if the blocks are left commented the service sends no CORS headers, so a cross-origin preflight is refused like any other request without a valid key.
 
 The transcript of an asynchronous job can be read with its job id, and with a valid API key when `API_KEY` is set. Job ids are 128 random bits. All of them would be visible in the listing at `GET /jobs`, which is therefore off unless `JOBS_LIST_ENABLED` is set. The job counts in `/health` do not include ids. Set `ASYNC_JOBS_ENABLED=false` to turn the job API off.
 
