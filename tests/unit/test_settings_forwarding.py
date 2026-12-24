@@ -90,7 +90,7 @@ def test_the_batch_wait_defaults_to_zero_everywhere():
         assert "BATCH_WAIT_TIMEOUT=${BATCH_WAIT_TIMEOUT:-0}" in text, compose_file
 
     # Configuration lines only: the changelog names 0.1 as the old value.
-    for doc in ("README.md", ".env.example"):
+    for doc in ("README.md", "docs/configuration.md", ".env.example"):
         text = (ROOT / doc).read_text()
         stale = re.findall(r"^#?\s*BATCH_WAIT_TIMEOUT=0\.1\b", text, re.M)
         assert not stale, f"{doc} still documents 0.1 as the default"
@@ -102,14 +102,14 @@ def test_the_stages_run_one_request_at_a_time():
     documentation and the batch-wait default need to be revisited."""
     source = (ROOT / "app/serve_deployments.py").read_text()
     assert "max_workers=1" in source
-    readme = (ROOT / "README.md").read_text()
-    assert "How Many Files Are Transcribed at Once" in readme
+    configuration = (ROOT / "docs/configuration.md").read_text()
+    assert "How Many Files Are Transcribed at Once" in configuration
 
 
 ASSIGNMENT = re.compile(r"[A-Z][A-Z0-9_]*=")
 
 
-@pytest.mark.parametrize("doc", ["README.md", "SETUP_GUIDE.md", ".env.example", "DOCKERHUB.md"])
+@pytest.mark.parametrize("doc", ["README.md", "docs/configuration.md", "SETUP_GUIDE.md", ".env.example", "DOCKERHUB.md"])
 def test_configuration_examples_have_one_setting_per_line(doc):
     """In .env, everything after the first `=` is the value, so a second
     setting on the same line becomes part of the first value instead of being
