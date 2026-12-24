@@ -14,6 +14,7 @@ Differences from the default whisper backend:
 - hotwords/initial_prompt are passed as free-text context in the system
   message (Qwen3-ASR context biasing).
 """
+import importlib.util
 import logging
 import os
 import threading
@@ -102,15 +103,52 @@ def _load_aligner():
 
 
 def _language_name(language: Optional[str]) -> Optional[str]:
-    """Resolve a code or name to the canonical full name, None if unknown."""
+    """Resolve a code or name to the canonical full name, None if unknown.
+
+    Looked up in the table itself: the helper function in transformers has
+    changed its module and its arguments between 5.x releases.
+    """
     if not language:
         return None
     try:
-        from transformers.models.qwen3_asr.processing_qwen3_asr import resolve_language
-
-        return resolve_language(language)
-    except Exception:
+        from transformers.models.qwen3_asr.processing_qwen3_asr import (
+            LANGUAGE_CODE_TO_NAME,
+        )
+    except ImportError as e:
+        logger.warning(f"The Qwen3-ASR language list could not be loaded: {e}")
         return None
+    wanted = language.strip().lower()
+    for code, full in LANGUAGE_CODE_TO_NAME.items():
+        if wanted in (code.lower(), full.lower()):
+            return full
+    return None
+
+
+# Languages whose words are split by an optional package in the processor.
+_WORD_SPLITTER_PACKAGES = {"Japanese": "nagisa", "Korean": "soynlp"}
+
+
+def _aligner_language(language: Optional[str]) -> str:
+    """Language name for the forced aligner, "English" where it has no other.
+
+    The aligner refuses languages outside its own, shorter list, and Japanese
+    and Korean without their word-splitting package. The name only selects how
+    the text is split into words. "English" selects the general rule: words
+    separated by spaces, and single Chinese characters.
+    """
+    name = _language_name(language)
+    if name is None:
+        return "English"
+    from transformers.models.qwen3_asr.processing_qwen3_asr import (
+        FORCED_ALIGNER_LANGUAGES,
+    )
+
+    if name not in FORCED_ALIGNER_LANGUAGES:
+        return "English"
+    package = _WORD_SPLITTER_PACKAGES.get(name)
+    if package and importlib.util.find_spec(package) is None:
+        return "English"
+    return name
 
 
 def _language_code(name: Optional[str]) -> Optional[str]:
@@ -155,6 +193,11 @@ def transcribe(
     lang_name = _language_name(language)
     if lang_name:
         system_parts.append(lang_name)
+    elif language:
+        logger.warning(
+            f"Language {language!r} is not supported by Qwen3-ASR; "
+            f"the language is detected instead"
+        )
     system_text = "\n".join(system_parts) if system_parts else None
 
     def _generate(
@@ -341,7 +384,7 @@ def align(audio: np.ndarray, result: dict) -> dict:
     rebuild segments from word timestamps."""
     processor, model = _load_aligner()
 
-    lang_name = _language_name(result.get("_language_name")) or "English"
+    lang_name = _aligner_language(result.get("_language_name"))
     words: List[dict] = []
     for seg in result.get("segments", []):
         text = seg.get("text", "").strip()

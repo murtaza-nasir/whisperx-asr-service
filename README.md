@@ -1596,6 +1596,12 @@ For issues and questions:
 
 ## Changelog
 
+### Unreleased
+
+**Fixes**
+
+- **Requested language on the `qwen3` backend:** the `language` of a request was ignored with the transformers version of the 0.5.2 and 0.5.3 images, and the language was detected instead. Recordings with more than one language could therefore be translated into the dominant one.
+
 ### v0.5.3 (2026-12-23)
 
 **Upgrade notes**
