@@ -89,7 +89,7 @@ def test_the_batch_wait_defaults_to_zero_everywhere():
         text = (ROOT / compose_file).read_text()
         assert "BATCH_WAIT_TIMEOUT=${BATCH_WAIT_TIMEOUT:-0}" in text, compose_file
 
-    # Configuration lines only: the changelog names 0.1 as the old value.
+    # Configuration lines only.
     for doc in ("README.md", "docs/configuration.md", ".env.example"):
         text = (ROOT / doc).read_text()
         stale = re.findall(r"^#?\s*BATCH_WAIT_TIMEOUT=0\.1\b", text, re.M)
