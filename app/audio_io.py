@@ -24,7 +24,8 @@ from typing import List, Optional
 
 import numpy as np
 
-logger = logging.getLogger(__name__)
+# Explicit name: as ``python -m app.audio_io`` __name__ would be "__main__".
+logger = logging.getLogger("app.audio_io")
 
 SAMPLE_RATE = 16000
 BYTES_PER_SAMPLE = 2  # s16le
@@ -314,10 +315,16 @@ def _main(argv=None) -> int:
                              "(for container start, when no request can be running)")
     parser.add_argument("--temp-dir", default=tempfile.gettempdir())
     args = parser.parse_args(argv)
+    # Standalone start (entrypoint.sh): install the shared logging setup so
+    # this line matches the service logs instead of a bare print to stdout.
+    from app.logging_setup import setup_logging
+
+    setup_logging()
     stats = sweep(max_age_seconds=0 if args.all else None, temp_dir=args.temp_dir)
     if stats["job_dirs"] or stats["temp_files"]:
-        print(f"Startup cleanup: removed {stats['job_dirs']} job dirs and "
-              f"{stats['temp_files']} temp files ({stats['bytes'] / 1e6:.1f} MB)")
+        logger.info("Startup cleanup: removed %d job dirs and "
+                    "%d temp files (%.1f MB)", stats["job_dirs"],
+                    stats["temp_files"], stats["bytes"] / 1e6)
     return 0
 
 

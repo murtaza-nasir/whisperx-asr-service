@@ -70,5 +70,5 @@ serve.run(app, blocking=True)
 "
 else
     echo "Starting in simple mode (uvicorn)..."
-    exec python3 -m app.watchdog -- python3 -m uvicorn app.main:app --host 0.0.0.0 --port 9000
+    exec python3 -m app.watchdog -- python3 -m uvicorn app.main:app --host 0.0.0.0 --port 9000 --log-config /workspace/app/uvicorn_log_config.json
 fi

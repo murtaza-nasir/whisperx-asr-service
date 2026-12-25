@@ -43,6 +43,8 @@ services:
     environment:
       # Suppress pyannote's torchcodec UserWarning in all processes (including Ray workers)
       - PYTHONWARNINGS=ignore::UserWarning
+      # Logging level for app, uvicorn and warnings (ML libraries keep an INFO floor)
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # All values loaded from .env file
       - DEVICE=${DEVICE:-cuda}
       - COMPUTE_TYPE=${COMPUTE_TYPE:-float16}
