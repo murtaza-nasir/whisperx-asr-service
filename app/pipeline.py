@@ -197,6 +197,12 @@ DIARIZE_FILL_NEAREST = os.getenv("DIARIZE_FILL_NEAREST", "false").strip().lower(
 # aligner (language-agnostic, useful for code-switched audio); it ignores the
 # requested Whisper model name and does not support task=translate.
 ASR_BACKEND = (_env_or_none("ASR_BACKEND") or "whisper").lower()
+if ASR_BACKEND not in ("whisper", "qwen3", "external"):
+    logger.warning(
+        f"ASR_BACKEND={ASR_BACKEND!r} is not whisper, qwen3 or external; "
+        "using whisper"
+    )
+    ASR_BACKEND = "whisper"
 
 # When True, segments are rebuilt at speaker-change boundaries after
 # diarization, so rapid turns are not merged into one speaker's segment.

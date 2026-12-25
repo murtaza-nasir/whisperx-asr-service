@@ -1,6 +1,25 @@
 """Health evaluation: low shared memory or disk, and unresponsive stages."""
 
+import importlib
+
+import pytest
+
 from app import health
+
+
+@pytest.fixture
+def reload_health(monkeypatch):
+    """Reload app.health with HEALTH_STAGE_TIMEOUT_SECONDS set (or unset)."""
+    def _load(value=None):
+        monkeypatch.delenv("HEALTH_STAGE_TIMEOUT_SECONDS", raising=False)
+        if value is not None:
+            monkeypatch.setenv("HEALTH_STAGE_TIMEOUT_SECONDS", value)
+        importlib.reload(health)
+        return health
+
+    yield _load
+    monkeypatch.delenv("HEALTH_STAGE_TIMEOUT_SECONDS", raising=False)
+    importlib.reload(health)
 
 
 def _usage(table):
@@ -63,3 +82,28 @@ def test_disk_usage_reads_a_real_filesystem(tmp_path):
     info = health.disk_usage(str(tmp_path))
     assert info["total_mb"] > 0 and 0 <= info["free_pct"] <= 100
     assert health.disk_usage(str(tmp_path / "missing")) is None
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "-2.5"])
+def test_non_positive_stage_timeout_falls_back_to_five_with_a_warning(
+    reload_health, caplog, value
+):
+    caplog.set_level("WARNING")
+    loaded = reload_health(value)
+    assert loaded.HEALTH_STAGE_TIMEOUT_SECONDS == 5.0
+    assert "HEALTH_STAGE_TIMEOUT_SECONDS" in caplog.text
+    assert "using 5.0" in caplog.text
+
+
+@pytest.mark.parametrize("value,expected", [("2.5", 2.5), ("5", 5.0)])
+def test_positive_stage_timeout_is_unchanged(reload_health, caplog, value, expected):
+    caplog.set_level("WARNING")
+    loaded = reload_health(value)
+    assert loaded.HEALTH_STAGE_TIMEOUT_SECONDS == expected
+    assert "HEALTH_STAGE_TIMEOUT_SECONDS" not in caplog.text
+
+
+def test_unset_stage_timeout_defaults_without_a_warning(reload_health, caplog):
+    caplog.set_level("WARNING")
+    assert reload_health().HEALTH_STAGE_TIMEOUT_SECONDS == 5.0
+    assert "HEALTH_STAGE_TIMEOUT_SECONDS" not in caplog.text
