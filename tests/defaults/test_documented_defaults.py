@@ -168,6 +168,7 @@ def test_long_file_and_health_settings_default_to_off_or_generous(tmp_path):
                       "queue_wait_timeout_seconds": 0},
         "job_dir": "/tmp/whisperx-jobs",
         "job_ttl_seconds": 86400,
+        "job_result_ttl_seconds": 86400,
         "health_min_shm_free_pct": 5.0,
         "health_min_disk_free_mb": 500.0,
         "health_stage_timeout_seconds": 5.0,
@@ -186,3 +187,19 @@ def test_long_file_and_health_settings_default_to_off_or_generous(tmp_path):
          "DIARIZE_ON_ERROR"))}
     report, _ = _probe(MINIMAL_ENV, overrides=blank)
     assert report["robustness"] == expected
+
+    # Setting only JOB_TTL_SECONDS moves both TTLs: the compose entry for
+    # JOB_RESULT_TTL_SECONDS is an empty pass-through, so the application
+    # default follows JOB_TTL_SECONDS.
+    report, container = _probe(_env_file(tmp_path, extra={"JOB_TTL_SECONDS": "172800"}))
+    assert container["JOB_RESULT_TTL_SECONDS"] == ""
+    assert report["robustness"]["job_ttl_seconds"] == 172800
+    assert report["robustness"]["job_result_ttl_seconds"] == 172800
+
+    # An explicit JOB_RESULT_TTL_SECONDS overrides that dynamic default.
+    report, container = _probe(_env_file(
+        tmp_path,
+        extra={"JOB_TTL_SECONDS": "172800", "JOB_RESULT_TTL_SECONDS": "7200"}))
+    assert container["JOB_RESULT_TTL_SECONDS"] == "7200"
+    assert report["robustness"]["job_ttl_seconds"] == 172800
+    assert report["robustness"]["job_result_ttl_seconds"] == 7200
