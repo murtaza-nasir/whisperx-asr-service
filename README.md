@@ -471,7 +471,7 @@ Set `HF_HUB_OFFLINE=1` in your `.env` file (see `.env.example`):
 HF_HUB_OFFLINE=1
 ```
 
-Compose passes it from `.env` to the container, so setting it there is enough. Setting it directly in the `docker-compose.yml` environment section (`- HF_HUB_OFFLINE=1`) also works; if both places set it, the `docker-compose.yml` value takes precedence.
+It can also be set under `environment:` in `docker-compose.yml`, which takes precedence.
 
 Then restart the container:
 ```bash
