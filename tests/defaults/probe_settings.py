@@ -50,7 +50,7 @@ if hasattr(p, "preload_whisper_model"):
 
 robustness = "n/a"
 try:
-    from app import admission, audio_io, health
+    from app import admission, audio_io, health, jobs
     from app.watchdog import Watchdog
 
     dog = Watchdog(["true"])
@@ -58,6 +58,7 @@ try:
         "admission": admission.AdmissionController.from_env().settings(),
         "job_dir": audio_io.JOB_DIR,
         "job_ttl_seconds": audio_io.JOB_TTL_SECONDS,
+        "job_result_ttl_seconds": jobs.result_ttl_seconds(),
         "health_min_shm_free_pct": health.HEALTH_MIN_SHM_FREE_PCT,
         "health_min_disk_free_mb": health.HEALTH_MIN_DISK_FREE_MB,
         "health_stage_timeout_seconds": health.HEALTH_STAGE_TIMEOUT_SECONDS,
