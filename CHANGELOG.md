@@ -2,6 +2,18 @@
 
 ### Unreleased
 
+**Upgrade notes**
+
+- Docker Compose 2.24 or later is required for the new Compose files. With an earlier version, an error about `env_file` is shown and the container is not started.
+- All variables in `.env` are now loaded into the container. Before, a variable was ignored if it was not listed in the Compose file.
+- The log lines of uvicorn, `whisperx` and the watchdog now have the format of the other lines. Log filters that match the old format must be updated.
+
+**New**
+
+- **Log level:** the level of the log is set with `LOG_LEVEL`. The default is `INFO`. In Ray Serve mode, only the watchdog messages are affected.
+- **Reverse proxy examples:** the README has examples for HTTPS with Caddy and nginx. See [Reverse proxy with HTTPS](README.md#reverse-proxy-with-https).
+- The configuration reference, the API documentation and the changelog are now in separate files.
+
 **Fixes**
 
 - **Requested language on the `qwen3` backend:** the `language` of a request was ignored with the transformers version of the 0.5.2 and 0.5.3 images, and the language was detected instead. Recordings with more than one language could therefore be translated into the dominant one.
