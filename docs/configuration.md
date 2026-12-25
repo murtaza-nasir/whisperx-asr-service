@@ -247,18 +247,19 @@ PIPELINE_STRATEGY=replicate
 # Number of pipeline replicas (set to number of GPUs)
 NUM_GPU_REPLICAS=1
 
-# Largest group of requests taken off a stage's queue at once.  Each value is
-# capped by STAGE_MAX_ONGOING_REQUESTS, and the group is run one request at a
-# time, so these set neither parallelism nor VRAM use.  For VRAM, set
-# BATCH_SIZE, which is whisper's own batch size within one file.
+# Split strategy only: largest group of requests taken off a stage's queue
+# at once.  Each value is capped by STAGE_MAX_ONGOING_REQUESTS, and the group
+# is run one request at a time, so these set neither parallelism nor VRAM
+# use.  For VRAM, set BATCH_SIZE, which is whisper's own batch size within
+# one file.
 WHISPER_BATCH_SIZE=4
 ALIGN_BATCH_SIZE=8
 DIARIZE_BATCH_SIZE=2
 
-# Seconds a request is held at a stage in case a second one arrives.  With 0,
-# the request is run at once.  With a nonzero value, every request is delayed
-# by that value at every stage it passes through, and the requests are still
-# run one at a time.
+# Split strategy only: seconds a request is held at a stage in case a second
+# one arrives.  With 0, the request is run at once.  With a nonzero value,
+# every request is delayed by that value at every stage it passes through,
+# and the requests are still run one at a time.
 BATCH_WAIT_TIMEOUT=0
 # Diarization override; falls back to BATCH_WAIT_TIMEOUT when unset.
 # DIARIZE_BATCH_WAIT_TIMEOUT=0
@@ -400,7 +401,7 @@ When diarization is requested, the JSON response of `/asr` has a `diarization` f
 
 #### Ray Serve Memory Layout
 
-In Ray Serve mode, only the Ray object store is in `/dev/shm`. Ray's session files and logs are in `RAY_TMPDIR` (a 2 GB tmpfs at `/ray-tmp` in the Compose files), with log rotation at `RAY_ROTATION_MAX_BYTES` (50 MB) and `RAY_ROTATION_BACKUP_COUNT` (1). Objects spill to `RAY_SPILL_DIR` on disk (`/.cache/ray-spill`, in the cache volume). A full log directory therefore cannot fill shared memory, and spilling frees shared memory.
+In Ray Serve mode, only the Ray object store is in `/dev/shm`. Ray's session files and logs are in `RAY_TMPDIR` (a 2 GB tmpfs at `/ray-tmp` in the Compose files), with log rotation at `RAY_ROTATION_MAX_BYTES` (10 MB) and `RAY_ROTATION_BACKUP_COUNT` (1). Objects spill to `RAY_SPILL_DIR` on disk (`/.cache/ray-spill`, in the cache volume). A full log directory therefore cannot fill shared memory, and spilling frees shared memory.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -411,8 +412,8 @@ In Ray Serve mode, only the Ray object store is in `/dev/shm`. Ray's session fil
 | `RAY_ROTATION_BACKUP_COUNT` | `1` | Rotated copies kept per log file. |
 | `STAGE_MAX_ONGOING_REQUESTS` | `2` | Requests accepted at once by a split-strategy stage replica. One of them is run and the others are held at the replica, so this is a queue depth and not a parallelism setting. |
 | `PIPELINE_MAX_ONGOING_REQUESTS` | `5` | The same for replicate-strategy replicas. |
-| `BATCH_WAIT_TIMEOUT` | `0` | Seconds a request is held at a stage in case a second one arrives. See the note below. |
-| `DIARIZE_BATCH_WAIT_TIMEOUT` | `BATCH_WAIT_TIMEOUT` | The same for diarization only. |
+| `BATCH_WAIT_TIMEOUT` | `0` | Split strategy only: seconds a request is held at a stage in case a second one arrives. See the note below. |
+| `DIARIZE_BATCH_WAIT_TIMEOUT` | `BATCH_WAIT_TIMEOUT` | Split strategy only: the same for diarization only. |
 
 In each stage replica, one item at a time is processed in a single worker thread. Replica health checks and pings are therefore answered during long calls, and a long alignment or diarization is not cut short by a replica restart. Concurrency across requests comes from running more replicas of a stage; see "How Many Files Are Transcribed at Once".
 
@@ -511,9 +512,10 @@ EXTERNAL_ASR_MODEL=whisper-1
 # default; or "chat" for audio-input
 # EXTERNAL_ASR_MODE=transcriptions
                                      # chat models (OpenRouter, vLLM)
-# Audio is sent to the provider in pieces of this many seconds
+# Chat mode only (EXTERNAL_ASR_MODE=chat): audio is sent to the provider in
+# pieces of this many seconds; transcriptions mode sends one request
 # EXTERNAL_ASR_CHUNK_SECONDS=300
-# Timeout of one request to the provider, in seconds
+# Timeout of one request to the provider, in seconds (one chunk in chat mode)
 # EXTERNAL_ASR_TIMEOUT_SECONDS=600
 ```
 
