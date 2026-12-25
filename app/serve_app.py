@@ -54,7 +54,7 @@ import app.openai_compat as openai_compat
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
 from app.audio_io import JOB_DIR, UploadTooLarge, AudioDecodeError
 import app.jobs as jobs_mod
-from app.response_format import OUTPUT_FORMATS, format_asr_response
+from app.response_format import OUTPUT_FORMATS, format_asr_response, resolve_word_timestamps
 from app.job_runner import (
     JobManager,
     disabled_response,
@@ -604,7 +604,7 @@ class ASRIngress:
         language: Optional[str] = Query(None),
         initial_prompt: Optional[str] = Query(None),
         hotwords: Optional[str] = Query(None),
-        word_timestamps: bool = Query(True),
+        word_timestamps: Optional[bool] = Query(None),
         output_format: str = Query("json"),
         output: Optional[str] = Query(None),
         model: Optional[str] = Query(None),
@@ -650,6 +650,7 @@ class ASRIngress:
                     status_code=400,
                     detail=f"Unsupported output format: {output_format}",
                 )
+            word_timestamps = resolve_word_timestamps(word_timestamps, output_format)
 
             async with admitted_job(audio_file, self._admission, MAX_FILE_SIZE_MB) as job:
                 prom_metrics.AUDIO_SIZE_MB.observe(job.size_mb)

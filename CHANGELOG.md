@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+**Upgrade notes**
+
+- On `POST /asr`, `word_timestamps` now defaults to `false` for `output_format=text` (and for the deprecated `output=text`), so a plain text request skips word alignment unless `word_timestamps=true` is sent. The default remains `true` for `json`, `srt`, `vtt` and `tsv`, and an explicit `word_timestamps=false` still turns it off there.
+
 ### v0.6.0 (2026-12-24)
 
 **Upgrade notes**
