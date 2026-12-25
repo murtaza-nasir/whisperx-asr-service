@@ -92,6 +92,33 @@ def _existing_loggers(prefixes) -> list:
     return [logging.getLogger(name) for name in sorted(names)]
 
 
+def route_library_loggers(level=None) -> None:
+    """Send the uvicorn and ML library loggers to the root handler.
+
+    Lightning adds a console handler and sets its own level when it is
+    imported, so this is called again after the imports of the app.
+    """
+    if level is None:
+        level = logging.getLogger().level
+
+    for uvicorn_logger in _existing_loggers(UVICORN_LOGGERS):
+        for existing in list(uvicorn_logger.handlers):
+            uvicorn_logger.removeHandler(existing)
+        uvicorn_logger.setLevel(logging.NOTSET)
+        uvicorn_logger.propagate = True
+
+    ml_level = max(level, logging.INFO)
+    for ml_logger in _existing_loggers(ML_LOGGERS):
+        for existing in list(ml_logger.handlers):
+            ml_logger.removeHandler(existing)
+        ml_logger.setLevel(ml_level)
+        ml_logger.propagate = True
+
+    # whisperx installs its own handler and format when its logger has no
+    # handler, so it is given one without output.
+    logging.getLogger("whisperx").addHandler(logging.NullHandler())
+
+
 def setup_logging(level=None) -> int:
     """Install the single root handler and re-point third-party loggers.
 
@@ -117,19 +144,7 @@ def setup_logging(level=None) -> int:
     root.setLevel(resolved)
     logging.getLogger("app").setLevel(resolved)
 
-    for uvicorn_logger in _existing_loggers(UVICORN_LOGGERS):
-        for existing in list(uvicorn_logger.handlers):
-            uvicorn_logger.removeHandler(existing)
-        uvicorn_logger.setLevel(logging.NOTSET)
-        uvicorn_logger.propagate = True
-
-    ml_level = max(resolved, logging.INFO)
-    for ml_logger in _existing_loggers(ML_LOGGERS):
-        for existing in list(ml_logger.handlers):
-            ml_logger.removeHandler(existing)
-        ml_logger.setLevel(ml_level)
-        ml_logger.propagate = True
-
+    route_library_loggers(resolved)
     logging.captureWarnings(True)
 
     logger = logging.getLogger("app.logging_setup")

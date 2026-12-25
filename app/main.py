@@ -14,7 +14,7 @@ from fastapi import FastAPI, File, UploadFile, Query, HTTPException, Header
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
-from app.logging_setup import setup_logging, uvicorn_log_config_path
+from app.logging_setup import route_library_loggers, setup_logging, uvicorn_log_config_path
 
 # Configure logging before importing app.pipeline: importing it installs
 # fast_alignment, which may log at import time.
@@ -72,11 +72,9 @@ from app.request_flow import (
 # Suppress pyannote pooling warnings about degrees of freedom
 warnings.filterwarnings("ignore", message=".*degrees of freedom is <= 0.*")
 
-# Logging was configured above, before the pipeline import: one
-# handler/format for app, uvicorn, the ML libraries and warnings, level
-# from LOG_LEVEL. uvicorn is launched with app/uvicorn_log_config.json
-# (--log-config / log_config=) so it propagates to that handler instead of
-# printing its own "INFO: ..." lines.
+# Lightning and whisperx were imported with app.pipeline and may have added
+# their own handlers since setup_logging() above.
+route_library_loggers()
 logger = logging.getLogger(__name__)
 
 MAX_FILE_SIZE_MB = _env_int("MAX_FILE_SIZE_MB", 1000)

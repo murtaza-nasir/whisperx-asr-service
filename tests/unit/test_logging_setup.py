@@ -53,6 +53,10 @@ def app_handlers():
             if getattr(h, logging_setup._HANDLER_TAG, False)]
 
 
+def output_handlers(logger):
+    return [h for h in logger.handlers if not isinstance(h, logging.NullHandler)]
+
+
 def test_default_level_is_info_without_env(monkeypatch):
     monkeypatch.delenv("LOG_LEVEL", raising=False)
     assert logging_setup.setup_logging() == logging.INFO
@@ -77,7 +81,7 @@ def test_ml_loggers_keep_an_info_floor(monkeypatch):
     for name in logging_setup.ML_LOGGERS:
         logger = logging.getLogger(name)
         assert logger.level == logging.INFO, name
-        assert logger.handlers == [], name
+        assert output_handlers(logger) == [], name
         assert logger.propagate is True, name
 
 
@@ -197,3 +201,27 @@ def test_uvicorn_dictconfig_preserves_the_root_handler(level):
     assert len(app_handlers()) == 1
     assert logging.getLogger("uvicorn.error").getEffectiveLevel() == level
     assert logging.getLogger("uvicorn.access").getEffectiveLevel() == level
+
+
+def test_whisperx_does_not_install_its_own_handler():
+    """whisperx.log_utils.get_logger() configures its own stdout handler when
+    the "whisperx" logger has none, at the first model load."""
+    logging_setup.setup_logging(logging.WARNING)
+    assert logging.getLogger("whisperx").handlers
+
+
+def test_handlers_added_by_library_imports_are_removed():
+    """lightning/__init__.py adds a console handler and sets INFO on import."""
+    logging_setup.setup_logging(logging.WARNING)
+    lightning = logging.getLogger("lightning")
+    lightning.addHandler(logging.StreamHandler())
+    lightning.setLevel(logging.INFO)
+    logging_setup.route_library_loggers()
+    assert output_handlers(lightning) == []
+    assert lightning.level == logging.WARNING
+    assert len(app_handlers()) == 1
+
+
+def test_the_app_routes_the_library_loggers_after_its_imports():
+    source = (ROOT / "app/main.py").read_text()
+    assert source.index("\nroute_library_loggers()") > source.index("from app.pipeline import")
