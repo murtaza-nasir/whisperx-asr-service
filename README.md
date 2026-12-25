@@ -653,16 +653,21 @@ client = OpenAI(base_url="http://localhost:9000/v1", api_key="your-key")
 
 ### Reverse proxy with HTTPS
 
-Outside a trusted network, do not publish port 9000 directly. Bind the service to loopback on the host (`127.0.0.1:9000`) and let a reverse proxy on the same host be the only entry point, terminating HTTPS there. If exposing the service to a network, also restrict access with firewall rules, and store `HF_TOKEN` securely (use the `.env` file, not hardcoded values).
+Outside a trusted network, put the service behind a reverse proxy with HTTPS on the same host, and publish port 9000 on the loopback interface only. In the Compose file, change the port entry to:
 
-In this deployment:
+```yaml
+    ports:
+      - "127.0.0.1:9000:9000"
+```
 
-- Set `API_KEY`. The examples assume a key is required. The proxy must forward the `Authorization` and `X-API-Key` headers unchanged and must not log them.
-- Align the proxy body-size limit and timeouts with the service. Proxy defaults (for example 1 MB and 60 seconds in nginx) will cut uploads and long transcriptions. The examples set the body limit to `MAX_FILE_SIZE_MB` (1000 MB by default) and the upload and response timeouts to 3600 seconds. If you change `MAX_FILE_SIZE_MB`, change the proxy limit to match.
-- Enable the admission limits described under [Configuration](#configuration). They are off by default, their limits are global rather than per-client, and a proxy rate limit is not a substitute for them. Suitable values depend on your model and GPU.
-- Replace `asr.lan` and the certificate paths with your own DNS name and the certificates issued by your operator or CA. With a public DNS name, Caddy can also obtain and renew certificates automatically instead of using the `tls` file paths shown below.
+For the examples below:
 
-The service itself sends no CORS headers and ignores `X-Forwarded-For`. The examples therefore overwrite `X-Forwarded-For` and `X-Real-IP` with the address of the connection at the proxy and discard any such headers sent by the client. The address seen by the service will be the proxy address; the real client address is only in the proxy access log.
+- Set `API_KEY`. The `Authorization` and `X-API-Key` headers must be forwarded unchanged and kept out of the proxy logs.
+- Replace `asr.lan` and the certificate paths with your own. With a public DNS name, the `tls` line of the Caddy example can be removed, and a certificate is obtained automatically.
+- If you change `MAX_FILE_SIZE_MB`, change the body limit of the proxy to match. The proxy defaults, such as 1 MB and 60 seconds in nginx, are too low for uploads and long transcriptions.
+- Set the [admission limits](docs/configuration.md#admission-control), which are off by default. They apply to the service as a whole and not to each client.
+
+`X-Forwarded-For` is not used by the service. The client address is therefore found in the proxy log only.
 
 #### Caddy
 
@@ -671,7 +676,7 @@ asr.lan {
 	tls /etc/caddy/tls/asr.lan.crt /etc/caddy/tls/asr.lan.key
 
 	request_body {
-		max_size 1000MB
+		max_size 1000MiB
 	}
 
 	# Optional CORS for one explicit browser origin. Uncomment to answer
@@ -697,7 +702,6 @@ asr.lan {
 	# header @cors_origin Vary "Origin"
 
 	reverse_proxy 127.0.0.1:9000 {
-		header_up X-Forwarded-For {http.request.remote.host}
 		header_up X-Real-IP {http.request.remote.host}
 
 		transport http {
@@ -710,6 +714,13 @@ asr.lan {
 
 	log {
 		output file /var/log/caddy/asr-access.log
+		# Authorization is redacted by default, X-API-Key is not.
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Api-Key delete
+			}
+		}
 	}
 }
 ```
@@ -765,6 +776,11 @@ http {
             # add_header 'Access-Control-Allow-Origin' $cors_allow_origin always;
             # add_header 'Vary' 'Origin' always;
 
+            # Without buffering, a request with an invalid key is refused
+            # before the whole upload is received.
+            proxy_request_buffering off;
+            proxy_http_version 1.1;
+
             proxy_pass http://127.0.0.1:9000;
             proxy_set_header Host $host;
             proxy_set_header Authorization $http_authorization;
@@ -781,9 +797,13 @@ http {
 }
 ```
 
-Rate limiting at the proxy is optional hardening. nginx can do it with the commented `limit_req` lines above. Caddy core has no rate limiting; the third-party module requires a custom build, so no Caddy rate-limit configuration is shown.
+The `limit_req` lines in the nginx example set an optional rate limit. In Caddy, a third-party module is required for rate limits.
 
-Two security details remain with this setup. With `API_KEY` set, `/`, `/health`, `/docs`, `/redoc` and `/openapi.json` are still served without a key. If your LAN is not fully trusted, restrict the documentation paths at the proxy as well. CORS is likewise optional in these examples. The commented CORS blocks in both proxies show, for one explicit placeholder origin (`https://app.example.com`; replace it with your own, never `*` together with authentication headers), how the proxy can answer preflights without an API key and add allowlist CORS headers to actual responses. Actual requests still require a valid API key, and if the blocks are left commented the service sends no CORS headers, so a cross-origin preflight is refused like any other request without a valid key.
+The commented CORS blocks are needed only when the API is called from a web page on another origin. No CORS headers are sent by the service. Replace `https://app.example.com` with your origin, and do not use `*`.
+
+With `API_KEY` set, `/`, `/health`, `/docs`, `/redoc` and `/openapi.json` are still available without a key. If they should not be public, block these paths at the proxy.
+
+Restrict access to the published ports with firewall rules, and store `HF_TOKEN` in the `.env` file.
 
 The transcript of an asynchronous job can be read with its job id, and with a valid API key when `API_KEY` is set. Job ids are 128 random bits. All of them would be visible in the listing at `GET /jobs`, which is therefore off unless `JOBS_LIST_ENABLED` is set. The job counts in `/health` do not include ids. Set `ASYNC_JOBS_ENABLED=false` to turn the job API off.
 
