@@ -61,8 +61,70 @@ def test_a_key_missing_from_env_arrives_empty(tmp_path):
     path.write_text("HF_TOKEN=x\n", encoding="utf-8")
     env = parse_compose_environment(env_file=str(path))
     assert env["PRELOAD_MODEL"] == ""
-    assert env["DEVICE"] == "cuda"          # ${DEVICE:-cuda}
-    assert env["BATCH_SIZE"] == "16"        # ${BATCH_SIZE:-16}
+    assert env["DEVICE"] == ""              # ${DEVICE:-}
+    assert env["COMPUTE_TYPE"] == ""        # ${COMPUTE_TYPE:-}
+    assert env["BATCH_SIZE"] == ""          # ${BATCH_SIZE:-}
+
+
+COMPOSE_FILES = [
+    DEFAULT_COMPOSE_FILE,
+    os.path.join(os.path.dirname(DEFAULT_COMPOSE_FILE), "docker-compose.dev.yml"),
+]
+
+
+def _resolved(compose_file, tmp_path, name, contents):
+    path = tmp_path / name
+    path.write_text(contents, encoding="utf-8")
+    return parse_compose_environment(compose_file=compose_file, env_file=str(path))
+
+
+@pytest.mark.parametrize("compose_file", COMPOSE_FILES)
+def test_unset_device_settings_arrive_empty_and_set_ones_pass_through(compose_file, tmp_path):
+    """Device, compute type and batch size are no longer forced by Compose,
+    so a host that sets nothing does not inherit defaults made for a GPU."""
+    env = _resolved(compose_file, tmp_path, "unset.env", "HF_TOKEN=x\n")
+    assert env["DEVICE"] == ""
+    assert env["COMPUTE_TYPE"] == ""
+    assert env["BATCH_SIZE"] == ""
+
+    env = _resolved(compose_file, tmp_path, "cpu.env",
+                    "DEVICE=cpu\nCOMPUTE_TYPE=int8\nBATCH_SIZE=2\n")
+    assert env["DEVICE"] == "cpu"
+    assert env["COMPUTE_TYPE"] == "int8"
+    assert env["BATCH_SIZE"] == "2"
+
+
+@pytest.mark.parametrize("compose_file", COMPOSE_FILES)
+def test_hf_home_prefers_a_host_value_then_cache_dir(compose_file, tmp_path):
+    env = _resolved(compose_file, tmp_path, "unset.env", "HF_TOKEN=x\n")
+    assert env["HF_HOME"] == "/.cache"
+
+    env = _resolved(compose_file, tmp_path, "cache.env", "CACHE_DIR=/custom-cache\n")
+    assert env["CACHE_DIR"] == "/custom-cache"
+    assert env["HF_HOME"] == "/custom-cache"
+
+    env = _resolved(compose_file, tmp_path, "host.env",
+                    "HF_HOME=/host-hf\nCACHE_DIR=/custom-cache\n")
+    assert env["HF_HOME"] == "/host-hf"
+
+    env = _resolved(compose_file, tmp_path, "empty.env",
+                    "HF_HOME=\nCACHE_DIR=/custom-cache\n")
+    assert env["HF_HOME"] == "/custom-cache"
+
+
+@pytest.mark.parametrize("compose_file", COMPOSE_FILES)
+def test_pythonwarnings_and_nltk_data_can_be_set_by_the_host(compose_file, tmp_path):
+    env = _resolved(compose_file, tmp_path, "unset.env",
+                    "HF_TOKEN=x\nCACHE_DIR=/custom-cache\n")
+    assert env["PYTHONWARNINGS"] == "ignore::UserWarning"
+    # NLTK_DATA is not tied to CACHE_DIR: the image pre-downloads its data
+    # to this path, so a custom CACHE_DIR must not move it.
+    assert env["NLTK_DATA"] == "/.cache/nltk_data"
+
+    env = _resolved(compose_file, tmp_path, "host.env",
+                    "PYTHONWARNINGS=error::UserWarning\nNLTK_DATA=/host-nltk\n")
+    assert env["PYTHONWARNINGS"] == "error::UserWarning"
+    assert env["NLTK_DATA"] == "/host-nltk"
 
 
 def test_service_env_file_is_loaded_and_environment_wins(tmp_path):

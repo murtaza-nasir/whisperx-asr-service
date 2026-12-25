@@ -114,7 +114,7 @@ def test_every_setting_the_code_reads_is_forwarded(compose_file):
 # read in app/ at all, or read but deliberately not forwarded (see
 # NOT_FORWARDED). Add a name only with its reason:
 # - HF_HOME: read by the Hugging Face library. With the Compose files, it is
-#   always set to CACHE_DIR.
+#   set from a host HF_HOME if given, otherwise CACHE_DIR.
 # - HF_HUB_OFFLINE: read by the Hugging Face library.
 # - RAY_DASHBOARD_PORT: used only in the port mapping of the Compose files.
 # - WATCHDOG_URL, WATCHDOG_SHM_PATH: read by app/watchdog.py, but the
