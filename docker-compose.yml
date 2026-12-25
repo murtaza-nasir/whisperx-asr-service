@@ -41,19 +41,19 @@ services:
 
     environment:
       # Suppress pyannote's torchcodec UserWarning in all processes (including Ray workers)
-      - PYTHONWARNINGS=ignore::UserWarning
+      - PYTHONWARNINGS=${PYTHONWARNINGS:-ignore::UserWarning}
       # Log level (for the ML libraries, never below INFO)
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # All values loaded from .env file
-      - DEVICE=${DEVICE:-cuda}
-      - COMPUTE_TYPE=${COMPUTE_TYPE:-float16}
+      - DEVICE=${DEVICE:-}
+      - COMPUTE_TYPE=${COMPUTE_TYPE:-}
       - ALIGN_DEVICE=${ALIGN_DEVICE:-}
-      - BATCH_SIZE=${BATCH_SIZE:-16}
+      - BATCH_SIZE=${BATCH_SIZE:-}
       - HF_TOKEN=${HF_TOKEN}
       - CACHE_DIR=${CACHE_DIR:-/.cache}
-      - HF_HOME=${CACHE_DIR:-/.cache}
+      - HF_HOME=${HF_HOME:-${CACHE_DIR:-/.cache}}
       - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-}
-      - NLTK_DATA=/.cache/nltk_data
+      - NLTK_DATA=${NLTK_DATA:-/.cache/nltk_data}
       - PRELOAD_MODEL=${PRELOAD_MODEL:-}
       - DEFAULT_MODEL=${DEFAULT_MODEL:-}
       - OPENAI_WHISPER1_MODEL=${OPENAI_WHISPER1_MODEL:-}
@@ -75,7 +75,7 @@ services:
       - ASYNC_JOBS_ENABLED=${ASYNC_JOBS_ENABLED:-true}
       - MAX_ASYNC_JOBS=${MAX_ASYNC_JOBS:-16}
       - JOBS_LIST_ENABLED=${JOBS_LIST_ENABLED:-false}
-      - JOB_RESULT_TTL_SECONDS=${JOB_RESULT_TTL_SECONDS:-86400}
+      - JOB_RESULT_TTL_SECONDS=${JOB_RESULT_TTL_SECONDS:-}
       # Health checks and the watchdog that restarts an unhealthy container
       - HEALTH_MIN_SHM_FREE_PCT=${HEALTH_MIN_SHM_FREE_PCT:-5}
       - HEALTH_MIN_DISK_FREE_MB=${HEALTH_MIN_DISK_FREE_MB:-500}

@@ -39,6 +39,7 @@ from app.pipeline import (
     load_diarize_pipeline,
     preload_whisper_model,
     DEFAULT_MODEL,
+    DEVICE,
     HF_TOKEN,
     _env_int,
     _whisper_models,
@@ -73,10 +74,50 @@ def _attach_serve_handlers_to_app_logger():
 
 logger = logging.getLogger(__name__)
 
+
+def _env_float(name: str, default: float) -> float:
+    """Float env var; unset, empty or unparseable values give the default.
+    (Same rule as app.health._env_float; the pipeline helper of this name
+    has a range-check signature and is not reusable here.)"""
+    value = (os.getenv(name) or "").strip()
+    if not value:
+        return default
+    try:
+        return float(value)
+    except ValueError:
+        logger.warning(f"{name}={value!r} is not a number; using {default}")
+        return default
+
+
+def _env_int_at_least(name: str, default: int, minimum: int) -> int:
+    value = _env_int(name, default)
+    if value < minimum:
+        logger.warning(f"{name}={value!r} is below {minimum}; using {minimum}")
+        return minimum
+    return value
+
+
+def _env_float_at_least(name: str, default: float, minimum: float) -> float:
+    value = _env_float(name, default)
+    if value < minimum:
+        logger.warning(f"{name}={value!r} is below {minimum}; using {minimum}")
+        return minimum
+    return value
+
+
+def _env_gpu_fraction(name: str, default: float) -> float:
+    """GPU fraction env var; values outside (0, 1] fall back to the default."""
+    value = _env_float(name, default)
+    if not 0 < value <= 1:
+        logger.warning(f"{name}={value!r} is outside 0-1; using {default}")
+        return default
+    return value
+
+
 # Batch configuration from env
-WHISPER_BATCH_SIZE = int(os.getenv("WHISPER_BATCH_SIZE", "4"))
-ALIGN_BATCH_SIZE = int(os.getenv("ALIGN_BATCH_SIZE", "8"))
-DIARIZE_BATCH_SIZE = int(os.getenv("DIARIZE_BATCH_SIZE", "2"))
+WHISPER_BATCH_SIZE = _env_int_at_least("WHISPER_BATCH_SIZE", 4, 1)
+ALIGN_BATCH_SIZE = _env_int_at_least("ALIGN_BATCH_SIZE", 8, 1)
+DIARIZE_BATCH_SIZE = _env_int_at_least("DIARIZE_BATCH_SIZE", 2, 1)
 # Seconds a stage waits for more requests before it runs the batch it has.
 #
 # The default is 0, which runs whatever has arrived without waiting.  A batch
@@ -85,18 +126,32 @@ DIARIZE_BATCH_SIZE = int(os.getenv("DIARIZE_BATCH_SIZE", "2"))
 # first one by this timeout at every stage it passes through.  The setting is
 # kept so that a nonzero wait is available if stage execution is ever made
 # parallel.
-BATCH_WAIT_TIMEOUT = float(os.getenv("BATCH_WAIT_TIMEOUT", "0"))
-DIARIZE_BATCH_WAIT_TIMEOUT = float(
-    os.getenv("DIARIZE_BATCH_WAIT_TIMEOUT") or BATCH_WAIT_TIMEOUT
+BATCH_WAIT_TIMEOUT = _env_float_at_least("BATCH_WAIT_TIMEOUT", 0.0, 0.0)
+DIARIZE_BATCH_WAIT_TIMEOUT = _env_float_at_least(
+    "DIARIZE_BATCH_WAIT_TIMEOUT", BATCH_WAIT_TIMEOUT, 0.0
 )
 
 # Replica counts -- per-stage overrides fall back to the shared default.
-_DEFAULT_REPLICAS = os.getenv("NUM_GPU_REPLICAS") or "1"
-WHISPER_NUM_REPLICAS = int(os.getenv("WHISPER_NUM_REPLICAS") or _DEFAULT_REPLICAS)
-ALIGN_NUM_REPLICAS = int(os.getenv("ALIGN_NUM_REPLICAS") or _DEFAULT_REPLICAS)
-DIARIZE_NUM_REPLICAS = int(os.getenv("DIARIZE_NUM_REPLICAS") or _DEFAULT_REPLICAS)
+# NUM_GPU_REPLICAS is parsed once here; the per-stage overrides and the
+# FullPipelineDeployment decorator below all use this value.
+NUM_GPU_REPLICAS = _env_int_at_least("NUM_GPU_REPLICAS", 1, 1)
+WHISPER_NUM_REPLICAS = _env_int_at_least("WHISPER_NUM_REPLICAS", NUM_GPU_REPLICAS, 1)
+ALIGN_NUM_REPLICAS = _env_int_at_least("ALIGN_NUM_REPLICAS", NUM_GPU_REPLICAS, 1)
+DIARIZE_NUM_REPLICAS = _env_int_at_least("DIARIZE_NUM_REPLICAS", NUM_GPU_REPLICAS, 1)
 
-PIPELINE_STRATEGY = os.getenv("PIPELINE_STRATEGY", "replicate")
+# GPU fractions for the split deployments. Values outside (0, 1] fall back
+# to the default instead of being clamped to a boundary nobody chose.
+WHISPER_GPU_FRACTION = _env_gpu_fraction("WHISPER_GPU_FRACTION", 0.5)
+ALIGN_GPU_FRACTION = _env_gpu_fraction("ALIGN_GPU_FRACTION", 0.3)
+DIARIZE_GPU_FRACTION = _env_gpu_fraction("DIARIZE_GPU_FRACTION", 0.2)
+
+PIPELINE_STRATEGY = os.getenv("PIPELINE_STRATEGY") or "replicate"
+if PIPELINE_STRATEGY not in ("split", "replicate"):
+    logger.warning(
+        f"PIPELINE_STRATEGY={PIPELINE_STRATEGY!r} is not split or replicate; "
+        "using replicate"
+    )
+    PIPELINE_STRATEGY = "replicate"
 
 # Requests a stage replica accepts at once. Each replica runs one item at a
 # time; the second slot keeps the next request ready. Requests beyond this
@@ -106,7 +161,7 @@ PIPELINE_MAX_ONGOING_REQUESTS = max(1, _env_int("PIPELINE_MAX_ONGOING_REQUESTS",
 
 # The full pipeline asks Ray for one GPU per replica. On a CPU-only node
 # there is no GPU to schedule, so ask for none.
-_FULL_PIPELINE_GPUS = 0.0 if os.getenv("DEVICE", "").strip().lower() == "cpu" else 1.0
+_FULL_PIPELINE_GPUS = 0.0 if DEVICE.lower() == "cpu" else 1.0
 
 
 class _StageWorker:
@@ -199,7 +254,7 @@ def _run_pipeline_path(audio, **kwargs):
 # ======================================================================
 
 @serve.deployment(
-    num_replicas=int(_DEFAULT_REPLICAS),
+    num_replicas=NUM_GPU_REPLICAS,
     ray_actor_options={"num_gpus": _FULL_PIPELINE_GPUS},
     # Model loading (Whisper + diarization) takes 30-120s per replica.
     # Give replicas enough time to initialise before Ray marks them unhealthy.
@@ -286,7 +341,7 @@ class FullPipelineDeployment(_StageWorker):
 
 @serve.deployment(
     num_replicas=WHISPER_NUM_REPLICAS,
-    ray_actor_options={"num_gpus": float(os.getenv("WHISPER_GPU_FRACTION", "0.5"))},
+    ray_actor_options={"num_gpus": WHISPER_GPU_FRACTION},
     health_check_period_s=30,
     health_check_timeout_s=300,
     max_ongoing_requests=STAGE_MAX_ONGOING_REQUESTS,
@@ -342,7 +397,7 @@ class WhisperDeployment(_StageWorker):
 
 @serve.deployment(
     num_replicas=ALIGN_NUM_REPLICAS,
-    ray_actor_options={"num_gpus": float(os.getenv("ALIGN_GPU_FRACTION", "0.3"))},
+    ray_actor_options={"num_gpus": ALIGN_GPU_FRACTION},
     health_check_period_s=30,
     health_check_timeout_s=300,
     max_ongoing_requests=STAGE_MAX_ONGOING_REQUESTS,
@@ -370,7 +425,7 @@ class AlignDeployment(_StageWorker):
 
 @serve.deployment(
     num_replicas=DIARIZE_NUM_REPLICAS,
-    ray_actor_options={"num_gpus": float(os.getenv("DIARIZE_GPU_FRACTION", "0.2"))},
+    ray_actor_options={"num_gpus": DIARIZE_GPU_FRACTION},
     health_check_period_s=30,
     health_check_timeout_s=300,
     max_ongoing_requests=STAGE_MAX_ONGOING_REQUESTS,

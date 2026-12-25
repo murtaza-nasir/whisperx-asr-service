@@ -26,16 +26,30 @@ import torch
 
 logger = logging.getLogger(__name__)
 
+
+def _env_int(name: str, default: int) -> int:
+    """Integer env var; unset, empty or unparseable values give the default.
+    (Same rule as app.queue._env_int; kept local so this module needs no
+    pipeline import.)"""
+    value = (os.getenv(name) or "").strip()
+    try:
+        return int(value) if value else default
+    except ValueError:
+        logger.warning(f"{name}={value!r} is not an integer; using {default}")
+        return default
+
+
 SAMPLE_RATE = 16000
 # The encoder handles up to ~5 min per pass, but shorter chunks are far less
 # prone to early-EOS truncation and repetition loops under greedy decoding.
-CHUNK_SECONDS = int(os.getenv("QWEN3_CHUNK_SECONDS", "90") or "90")
+CHUNK_SECONDS = _env_int("QWEN3_CHUNK_SECONDS", 90)
+if CHUNK_SECONDS < 1:
+    logger.warning(f"QWEN3_CHUNK_SECONDS={CHUNK_SECONDS!r} is below 1; using 1")
+    CHUNK_SECONDS = 1
 MAX_NEW_TOKENS = 4096
 # Cap generation relative to chunk duration so a repetition loop cannot blow
 # up a chunk (real speech stays well under 20 tokens/second).
 TOKENS_PER_SECOND_CAP = 20
-
-DEVICE = os.getenv("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
 
 
 def _env_or_default(name: str, default: str) -> str:
@@ -43,6 +57,11 @@ def _env_or_default(name: str, default: str) -> str:
     if value is None or not value.strip():
         return default
     return value.strip()
+
+
+# Compose forwards an unset DEVICE as an empty string; _env_or_default treats
+# that as unset, so the detection default applies.
+DEVICE = _env_or_default("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
 
 
 ASR_MODEL_ID = _env_or_default("QWEN3_ASR_MODEL", "Qwen/Qwen3-ASR-1.7B-hf")

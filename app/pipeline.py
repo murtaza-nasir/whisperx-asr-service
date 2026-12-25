@@ -62,8 +62,10 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-DEVICE = os.getenv("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
-COMPUTE_TYPE = os.getenv("COMPUTE_TYPE", "float16" if DEVICE == "cuda" else "int8")
+# Compose forwards unset DEVICE/COMPUTE_TYPE as empty strings; _env_or_none
+# treats those as unset, so the device-aware defaults below apply.
+DEVICE = _env_or_none("DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
+COMPUTE_TYPE = _env_or_none("COMPUTE_TYPE") or ("float16" if DEVICE == "cuda" else "int8")
 BATCH_SIZE = _env_int("BATCH_SIZE", 16 if DEVICE == "cuda" else 2)
 # Device for the Wav2Vec2 alignment stage. Defaults to DEVICE; set
 # ALIGN_DEVICE=cpu to keep alignment off the GPU and reduce VRAM at the cost
@@ -197,6 +199,12 @@ DIARIZE_FILL_NEAREST = os.getenv("DIARIZE_FILL_NEAREST", "false").strip().lower(
 # aligner (language-agnostic, useful for code-switched audio); it ignores the
 # requested Whisper model name and does not support task=translate.
 ASR_BACKEND = (_env_or_none("ASR_BACKEND") or "whisper").lower()
+if ASR_BACKEND not in ("whisper", "qwen3", "external"):
+    logger.warning(
+        f"ASR_BACKEND={ASR_BACKEND!r} is not whisper, qwen3 or external; "
+        "using whisper"
+    )
+    ASR_BACKEND = "whisper"
 
 # When True, segments are rebuilt at speaker-change boundaries after
 # diarization, so rapid turns are not merged into one speaker's segment.

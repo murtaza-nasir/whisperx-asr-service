@@ -50,7 +50,7 @@ if hasattr(p, "preload_whisper_model"):
 
 robustness = "n/a"
 try:
-    from app import admission, audio_io, health
+    from app import admission, audio_io, health, jobs
     from app.watchdog import Watchdog
 
     dog = Watchdog(["true"])
@@ -58,6 +58,7 @@ try:
         "admission": admission.AdmissionController.from_env().settings(),
         "job_dir": audio_io.JOB_DIR,
         "job_ttl_seconds": audio_io.JOB_TTL_SECONDS,
+        "job_result_ttl_seconds": jobs.result_ttl_seconds(),
         "health_min_shm_free_pct": health.HEALTH_MIN_SHM_FREE_PCT,
         "health_min_disk_free_mb": health.HEALTH_MIN_DISK_FREE_MB,
         "health_stage_timeout_seconds": health.HEALTH_STAGE_TIMEOUT_SECONDS,
@@ -68,11 +69,26 @@ try:
 except ImportError:
     pass
 
+qwen3_device = None
+try:
+    from app import qwen3_backend as qwen3
+
+    qwen3_device = getattr(qwen3, "DEVICE", None)
+except Exception:
+    pass
+
 result.update({
     "robustness": robustness,
     "default_model": getattr(p, "DEFAULT_MODEL", None),
     "preload_model": getattr(p, "PRELOAD_MODEL", os.getenv("PRELOAD_MODEL")),
     "asr_backend": getattr(p, "ASR_BACKEND", None),
+    "device_settings": {
+        "device": getattr(p, "DEVICE", None),
+        "compute_type": getattr(p, "COMPUTE_TYPE", None),
+        "batch_size": getattr(p, "BATCH_SIZE", None),
+        "align_device": getattr(p, "ALIGN_DEVICE", None),
+        "qwen3_device": qwen3_device,
+    },
     "resolved": resolved,
     "preload": preloaded,
 })

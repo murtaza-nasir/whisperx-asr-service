@@ -29,6 +29,12 @@ def _env_float(name: str, default: float) -> float:
 HEALTH_MIN_SHM_FREE_PCT = _env_float("HEALTH_MIN_SHM_FREE_PCT", 5.0)
 HEALTH_MIN_DISK_FREE_MB = _env_float("HEALTH_MIN_DISK_FREE_MB", 500.0)
 HEALTH_STAGE_TIMEOUT_SECONDS = _env_float("HEALTH_STAGE_TIMEOUT_SECONDS", 5.0)
+if HEALTH_STAGE_TIMEOUT_SECONDS <= 0:
+    logger.warning(
+        f"HEALTH_STAGE_TIMEOUT_SECONDS={HEALTH_STAGE_TIMEOUT_SECONDS!r} "
+        "must be positive; using 5.0"
+    )
+    HEALTH_STAGE_TIMEOUT_SECONDS = 5.0
 
 
 def disk_usage(path: str) -> Optional[dict]:
