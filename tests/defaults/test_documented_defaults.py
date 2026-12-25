@@ -158,6 +158,53 @@ def test_bad_integer_settings_do_not_crash_the_import(tmp_path):
     _assert_requests_without_a_model_work(report)
 
 
+@pytest.mark.parametrize("overrides, expected", [
+    # Compose forwards a value left unset in .env as an empty string. The
+    # stand-in torch reports no CUDA, so detection resolves cpu/int8/2.
+    ({"DEVICE": "", "COMPUTE_TYPE": "", "BATCH_SIZE": ""},
+     {"device": "cpu", "compute_type": "int8", "batch_size": 2,
+      "align_device": "cpu", "qwen3_device": "cpu"}),
+    ({"DEVICE": "   ", "COMPUTE_TYPE": "\t", "BATCH_SIZE": ""},
+     {"device": "cpu", "compute_type": "int8", "batch_size": 2,
+      "align_device": "cpu", "qwen3_device": "cpu"}),
+    # An empty compute type and batch size follow the resolved device.
+    ({"DEVICE": "cuda", "COMPUTE_TYPE": "", "BATCH_SIZE": ""},
+     {"device": "cuda", "compute_type": "float16", "batch_size": 16,
+      "align_device": "cuda", "qwen3_device": "cuda"}),
+    ({"DEVICE": "cpu", "COMPUTE_TYPE": "", "BATCH_SIZE": ""},
+     {"device": "cpu", "compute_type": "int8", "batch_size": 2,
+      "align_device": "cpu", "qwen3_device": "cpu"}),
+    # Explicit values are honoured exactly as before.
+    ({"DEVICE": "cuda", "COMPUTE_TYPE": "int8", "BATCH_SIZE": "8"},
+     {"device": "cuda", "compute_type": "int8", "batch_size": 8,
+      "align_device": "cuda", "qwen3_device": "cuda"}),
+    ({"DEVICE": "cpu", "COMPUTE_TYPE": "float32", "BATCH_SIZE": "4"},
+     {"device": "cpu", "compute_type": "float32", "batch_size": 4,
+      "align_device": "cpu", "qwen3_device": "cpu"}),
+])
+def test_device_settings_resolve_from_the_container_environment(overrides, expected):
+    """Empty, whitespace-only and unset device settings must not reach the
+    pipeline as ""."""
+    report, _ = _probe(MINIMAL_ENV, overrides=overrides)
+    _assert_requests_without_a_model_work(report)
+    assert report["device_settings"] == expected
+
+
+def test_device_settings_left_out_of_the_env_file_resolve_by_detection(tmp_path):
+    """The full documented path: keys missing from .env arrive in the
+    container empty (see tests/e2e/test_compose_env.py) and resolve to the
+    detection defaults, cpu/int8/2 on the CUDA-less stand-ins."""
+    env_file = _env_file(tmp_path, drop={"DEVICE", "COMPUTE_TYPE", "BATCH_SIZE"})
+    report, container = _probe(env_file)
+    assert container["DEVICE"] == ""
+    assert container["COMPUTE_TYPE"] == ""
+    assert container["BATCH_SIZE"] == ""
+    _assert_requests_without_a_model_work(report)
+    assert report["device_settings"] == {
+        "device": "cpu", "compute_type": "int8", "batch_size": 2,
+        "align_device": "cpu", "qwen3_device": "cpu"}
+
+
 def test_long_file_and_health_settings_default_to_off_or_generous(tmp_path):
     """Admission limits are off, health thresholds and the watchdog use their
     documented defaults, with the documented setup and with every new key
