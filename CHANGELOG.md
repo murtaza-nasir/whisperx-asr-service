@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+**Fixes**
+
+- **Diarization with no training embeddings:** pyannote.audio is pinned to 4.0.7 in both Dockerfiles, and a temporary build-time patch gives that case a finite zero centroid instead of the mean of an empty array, which produced warnings and a centroid of NaN values. The patch and the pin are removed together once upstream ships its own guard for the empty case. A single embedding keeps the existing mean, and the hard and soft cluster assignments are unchanged.
+
 ### v0.6.0 (2026-12-24)
 
 **Upgrade notes**

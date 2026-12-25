@@ -15,6 +15,7 @@ ARG TORCH_VERSION=2.12.0+cu130
 ARG TORCHAUDIO_VERSION=2.11.0+cu130
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu130
 ARG CTRANSLATE2_REF=v4.8.1
+ARG PYANNOTE_VERSION=4.0.7
 
 # ---------------------------------------------------------------------------
 # Stage 1: build CTranslate2 with CUDA + sm_121
@@ -53,6 +54,7 @@ FROM ubuntu:22.04
 ARG TORCH_VERSION
 ARG TORCHAUDIO_VERSION
 ARG TORCH_INDEX_URL
+ARG PYANNOTE_VERSION
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -73,6 +75,10 @@ COPY --from=ct2-builder /ct2-wheel /tmp/ct2-wheel
 COPY --from=ct2-builder /usr/local/lib/libctranslate2* /usr/local/lib/
 RUN ldconfig
 
+# Temporary local guard for empty embeddings in the diarization
+# clustering; remove it with the patch once upstream ships its own guard.
+COPY patches /workspace/patches
+
 # Single layer: CTranslate2 wheel first so nothing pulls the CPU-only PyPI
 # build, then torch pin -> WhisperX (silently upgrades torch) -> pyannote ->
 # torch re-pin -> transformers -> API deps -> security floors for transitive
@@ -86,7 +92,8 @@ RUN python3 -m pip install --no-cache-dir --upgrade pip && \
     pip3 install --no-cache-dir git+https://github.com/sealambda/whisperX.git@feat/pyannote-audio-4 && \
     sed -i 's/use_token=/token=/g' \
         /usr/local/lib/python3.10/dist-packages/whisperx/diarize.py && \
-    pip3 install --no-cache-dir --upgrade pyannote.audio && \
+    pip3 install --no-cache-dir pyannote.audio==${PYANNOTE_VERSION} && \
+    python3 patches/patch_pyannote_vbx.py && \
     pip3 install --no-cache-dir \
         torch==${TORCH_VERSION} \
         torchaudio==${TORCHAUDIO_VERSION} \
