@@ -146,7 +146,7 @@ SERVE_MODE=simple
 
 Runs uvicorn directly. Requests are serialized through an async GPU semaphore so the event loop stays responsive while GPU work runs in a thread pool. This is backward-compatible with previous versions.
 
-You can tune `GPU_CONCURRENCY=1` (default) to control how many pipeline runs execute concurrently. Leave at 1 for single-GPU setups. To limit how many requests may wait, use the admission settings described in "Admission Control"; `MAX_QUEUE_SIZE` is reported in `/queue-metrics` and does not limit the queue.
+You can tune `GPU_CONCURRENCY=1` (default) to control how many pipeline runs execute concurrently. Leave at 1 for single-GPU setups. In simple mode, `MAX_QUEUE_SIZE` (default 32) limits how many synchronous requests may wait for the GPU: requests already running do not count towards it, and a request beyond the limit is refused at once with a retryable 503 (`queue_full`, `Retry-After: 30`), counted as `requests_rejected` in `/queue-metrics`. Set `MAX_QUEUE_SIZE` to 0 or a negative value for no limit. Asynchronous jobs are exempt, as they are already bounded by `MAX_ASYNC_JOBS`. The admission settings described in "Admission Control" apply on top of this in both modes.
 
 #### Ray Serve Mode
 
@@ -234,7 +234,7 @@ In the replicate strategy, a whole pipeline is run in each replica, so the numbe
 
 In simple mode, the number of pipeline runs at once is set by `GPU_CONCURRENCY` (default 1).
 
-In every mode, waiting requests are limited only by admission control: with `MAX_INFLIGHT_AUDIO_SECONDS` set, the queue is bounded by `MAX_QUEUED_REQUESTS` and `MAX_QUEUED_AUDIO_SECONDS` and the wait by `QUEUE_WAIT_TIMEOUT_SECONDS`. Without it, nothing is queued at admission and those three settings have no effect. `MAX_QUEUE_SIZE` is reported in `/queue-metrics` and does not limit the queue.
+In Ray Serve mode, waiting requests are limited only by admission control: with `MAX_INFLIGHT_AUDIO_SECONDS` set, the queue is bounded by `MAX_QUEUED_REQUESTS` and `MAX_QUEUED_AUDIO_SECONDS` and the wait by `QUEUE_WAIT_TIMEOUT_SECONDS`. Without it, nothing is queued at admission and those three settings have no effect. In simple mode, synchronous requests are additionally limited by `MAX_QUEUE_SIZE` (default 32), which counts only waiting requests, not those executing: a request beyond it is refused at once with a retryable 503. `MAX_QUEUE_SIZE` of 0 or less means no limit. Asynchronous jobs are exempt from `MAX_QUEUE_SIZE`, as they are already bounded by `MAX_ASYNC_JOBS`.
 
 ##### Ray Serve Configuration
 

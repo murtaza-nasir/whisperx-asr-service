@@ -44,7 +44,7 @@ from app.pipeline import (
     align as pipeline_align,
     _whisper_models as loaded_models,
 )
-from app.queue import run_in_queue
+from app.queue import QueueFull, run_in_queue
 from app import metrics as prom_metrics
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
 from app.audio_io import UploadTooLarge, load_pcm
@@ -369,6 +369,9 @@ async def process_audio(
 
     except AdmissionRejected as e:
         prom_metrics.ADMISSION_REJECTIONS.labels(reason=e.reason).inc()
+        return busy_response(e, openai=True)
+
+    except QueueFull as e:
         return busy_response(e, openai=True)
 
     except Exception as e:
