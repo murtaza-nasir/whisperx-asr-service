@@ -26,10 +26,26 @@ import torch
 
 logger = logging.getLogger(__name__)
 
+
+def _env_int(name: str, default: int) -> int:
+    """Integer env var; unset, empty or unparseable values give the default.
+    (Same rule as app.queue._env_int; kept local so this module needs no
+    pipeline import.)"""
+    value = (os.getenv(name) or "").strip()
+    try:
+        return int(value) if value else default
+    except ValueError:
+        logger.warning(f"{name}={value!r} is not an integer; using {default}")
+        return default
+
+
 SAMPLE_RATE = 16000
 # The encoder handles up to ~5 min per pass, but shorter chunks are far less
 # prone to early-EOS truncation and repetition loops under greedy decoding.
-CHUNK_SECONDS = int(os.getenv("QWEN3_CHUNK_SECONDS", "90") or "90")
+CHUNK_SECONDS = _env_int("QWEN3_CHUNK_SECONDS", 90)
+if CHUNK_SECONDS < 1:
+    logger.warning(f"QWEN3_CHUNK_SECONDS={CHUNK_SECONDS!r} is below 1; using 1")
+    CHUNK_SECONDS = 1
 MAX_NEW_TOKENS = 4096
 # Cap generation relative to chunk duration so a repetition loop cannot blow
 # up a chunk (real speech stays well under 20 tokens/second).

@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+**Fixes**
+
+- **Malformed numeric settings no longer stop the service at startup:** a non-numeric value for `GPU_CONCURRENCY`, `QWEN3_CHUNK_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS` or `EXTERNAL_ASR_TIMEOUT_SECONDS`, or for a Ray Serve batch size, batch wait timeout, replica count or GPU fraction, now logs a warning naming the setting and falls back to its default. Values that are too small are clamped instead (`GPU_CONCURRENCY`, the chunk and timeout settings, the batch sizes and the replica counts to at least 1, and the batch wait timeouts to at least 0), and GPU fractions outside (0, 1] fall back to their default (0.5, 0.3 and 0.2). This stops a malformed Ray value from crashing the import with a cryptic error. The trade-off is that a typo now degrades to the default with a warning instead of failing fast, consistent with simple mode, which already behaved this way. Valid values behave exactly as before.
+
 ### v0.6.0 (2026-12-24)
 
 **Upgrade notes**
