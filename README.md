@@ -1307,15 +1307,13 @@ This service can run completely offline after an initial setup with internet acc
 
 ### Enable Offline Mode
 
-Add `HF_HUB_OFFLINE=1` to your `docker-compose.yml` environment section:
+Set `HF_HUB_OFFLINE=1` in your `.env` file (see `.env.example`):
 
-```yaml
-environment:
-  - HF_HUB_OFFLINE=1
-  # ... other environment variables
+```ini
+HF_HUB_OFFLINE=1
 ```
 
-**Important:** This must be set directly in `docker-compose.yml`, not in the `.env` file.
+Compose passes it from `.env` to the container, so setting it there is enough. Setting it directly in the `docker-compose.yml` environment section (`- HF_HUB_OFFLINE=1`) also works; if both places set it, the `docker-compose.yml` value takes precedence.
 
 Then restart the container:
 ```bash
@@ -1359,7 +1357,7 @@ If the machine that runs the service has no internet at all, populate the cache 
 
 If you see errors like `Failed to resolve 'huggingface.co'`:
 1. Ensure you ran a full transcription with diarization while online
-2. Verify `HF_HUB_OFFLINE=1` is set in `docker-compose.yml` (not `.env`)
+2. Verify `HF_HUB_OFFLINE=1` is set in `.env` (or directly in the container environment in `docker-compose.yml`) and reaches the container
 3. Check the cache volume contains the models: `docker exec whisperx-asr-api ls -la /.cache/` (faster-whisper models) and `docker exec whisperx-asr-api ls -la /.cache/hub/` (pyannote/HuggingFace models)
 
 ## Troubleshooting
