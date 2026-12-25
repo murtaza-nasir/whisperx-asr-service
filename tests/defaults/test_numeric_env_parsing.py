@@ -70,7 +70,12 @@ CASES = [
 )
 def test_bad_numeric_settings_warn_and_fall_back(setting, raw, module, field,
                                                  expected, warned):
-    report, stderr = _probe_numeric({setting: raw})
+    overrides = {setting: raw}
+    if setting == "EXTERNAL_ASR_CHUNK_SECONDS" and raw == "60":
+        # A non-default chunk size warns outside chat mode; pin chat mode
+        # so this valid-value case isolates numeric parsing only.
+        overrides["EXTERNAL_ASR_MODE"] = "chat"
+    report, stderr = _probe_numeric(overrides)
     assert report["modules"][module][field] == expected
     if warned:
         assert setting in stderr, stderr
