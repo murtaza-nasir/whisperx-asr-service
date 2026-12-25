@@ -51,14 +51,17 @@ MAX_NEW_TOKENS = 4096
 # up a chunk (real speech stays well under 20 tokens/second).
 TOKENS_PER_SECOND_CAP = 20
 
-DEVICE = os.getenv("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
-
 
 def _env_or_default(name: str, default: str) -> str:
     value = os.getenv(name)
     if value is None or not value.strip():
         return default
     return value.strip()
+
+
+# Compose forwards an unset DEVICE as an empty string; _env_or_default treats
+# that as unset, so the detection default applies.
+DEVICE = _env_or_default("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
 
 
 ASR_MODEL_ID = _env_or_default("QWEN3_ASR_MODEL", "Qwen/Qwen3-ASR-1.7B-hf")

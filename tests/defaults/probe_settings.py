@@ -69,11 +69,26 @@ try:
 except ImportError:
     pass
 
+qwen3_device = None
+try:
+    from app import qwen3_backend as qwen3
+
+    qwen3_device = getattr(qwen3, "DEVICE", None)
+except Exception:
+    pass
+
 result.update({
     "robustness": robustness,
     "default_model": getattr(p, "DEFAULT_MODEL", None),
     "preload_model": getattr(p, "PRELOAD_MODEL", os.getenv("PRELOAD_MODEL")),
     "asr_backend": getattr(p, "ASR_BACKEND", None),
+    "device_settings": {
+        "device": getattr(p, "DEVICE", None),
+        "compute_type": getattr(p, "COMPUTE_TYPE", None),
+        "batch_size": getattr(p, "BATCH_SIZE", None),
+        "align_device": getattr(p, "ALIGN_DEVICE", None),
+        "qwen3_device": qwen3_device,
+    },
     "resolved": resolved,
     "preload": preloaded,
 })
