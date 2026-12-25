@@ -48,7 +48,8 @@ MAX_FILE_SIZE_MB=1000
 # MAX_QUEUED_REQUESTS=0
 # QUEUE_WAIT_TIMEOUT_SECONDS=0
 
-# Asynchronous jobs (POST /jobs). See "Asynchronous Jobs" above.
+# Asynchronous jobs (POST /jobs). See "Asynchronous Jobs" in
+# api-documentation.md.
 # ASYNC_JOBS_ENABLED=true
 # MAX_ASYNC_JOBS=16
 # JOB_RESULT_TTL_SECONDS=86400
@@ -67,7 +68,7 @@ MODEL_EVICTION_INTERVAL_SECONDS=60
 # CLEAR_GPU_AFTER_TRANSCRIBE=true
 
 # Diarization hyperparameter tuning (optional, unset = model defaults).
-# See "Tuning Diarization Hyperparameters" above for details.
+# See "Tuning Diarization Hyperparameters" in api-documentation.md.
 # default 0.6; lower = split merged voices
 # DIARIZE_CLUSTERING_THRESHOLD=0.5
 # default 0.0; raise = reduce over-segmentation
@@ -77,7 +78,7 @@ MODEL_EVICTION_INTERVAL_SECONDS=60
 # DIARIZE_FILL_NEAREST=false
 
 # Voice activity detection (optional, unset = WhisperX defaults).
-# See "Reducing Text Invented in Silence and Noise" above.
+# See "Reducing Text Invented in Silence and Noise" in api-documentation.md.
 # default 0.5; 0.8 keeps a noisy floor away from Whisper
 # VAD_ONSET=0.8
 # default pyannote; silero is the alternative

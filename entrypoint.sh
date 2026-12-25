@@ -47,8 +47,8 @@ if [ "$SERVE_MODE" = "ray" ]; then
     # The dashboard listens on the container's loopback interface unless
     # RAY_DASHBOARD_HOST is set (0.0.0.0 makes the published port reachable).
     # It stays off the network by default, as in earlier releases, because
-    # jobs submitted through it run as code in the container (see README
-    # "Ray Dashboard Access").
+    # jobs submitted through it run as code in the container (see
+    # "Ray Dashboard Access" in docs/configuration.md).
     export RAY_DASHBOARD_HOST="${RAY_DASHBOARD_HOST:-127.0.0.1}"
     exec python3 -m app.watchdog -- python3 -c "
 import os

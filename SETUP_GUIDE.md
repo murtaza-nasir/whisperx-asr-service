@@ -333,7 +333,7 @@ per-stage `WHISPER_BATCH_SIZE`, `ALIGN_BATCH_SIZE` and `DIARIZE_BATCH_SIZE`
 settings in Ray Serve mode, requests are grouped on a stage's queue, and VRAM
 use is not affected. To transcribe more than one file at a time, add replicas
 on another GPU (replicas on the same GPU share its compute); see "How Many
-Files Are Transcribed at Once" in the README.
+Files Are Transcribed at Once" in [docs/configuration.md](docs/configuration.md).
 
 #### For High-End GPU (RTX 3080+, A100)
 ```bash
@@ -554,10 +554,10 @@ nvidia-smi -l 1
    QUEUE_WAIT_TIMEOUT_SECONDS=1800
    ```
 2. Point `JOB_DIR` at a volume with free disk space (about 115 MB per hour of audio, plus the upload).
-3. Keep the `restart: unless-stopped` policy. After about three minutes of failed health checks, the container exits and is started again with clean shared memory (`WATCHDOG_*` settings in the README).
+3. Keep the `restart: unless-stopped` policy. After about three minutes of failed health checks, the container exits and is started again with clean shared memory (`WATCHDOG_*` settings in [docs/configuration.md](docs/configuration.md)).
 4. In Speakr, keep the number of concurrent ASR jobs low, and let a timed-out long job finish on the server before sending it again.
 
-See "Long Files, Overload and Self-Healing" in the README for every setting.
+For every setting, see "Long Files, Overload and Self-Healing" in [docs/configuration.md](docs/configuration.md).
 
 ### Issue: Speaker Diarization Fails
 

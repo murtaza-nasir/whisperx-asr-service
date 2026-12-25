@@ -2,7 +2,7 @@
 
 ASR API powered by WhisperX with speaker diarization, word-level timestamps, and OpenAI-compatible endpoints. Built for self-hosters running [Speakr](https://github.com/murtaza-nasir/speakr) or similar applications.
 
-Source, configuration reference, full API documentation: https://github.com/murtaza-nasir/whisperx-asr-service. Changelog: https://github.com/murtaza-nasir/whisperx-asr-service/blob/main/CHANGELOG.md
+Source, configuration reference, API documentation and changelog: https://github.com/murtaza-nasir/whisperx-asr-service
 
 ## Image variants
 
@@ -74,7 +74,7 @@ Generate a read token at https://huggingface.co/settings/tokens and pass it as `
 
 ## Configuration
 
-Common environment variables. Full reference is in the GitHub README.
+Common environment variables. Full reference: https://github.com/murtaza-nasir/whisperx-asr-service/blob/main/docs/configuration.md
 
 | Variable | Default | Description |
 |----------|---------|-------------|
