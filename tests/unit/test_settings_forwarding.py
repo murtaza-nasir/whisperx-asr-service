@@ -77,7 +77,7 @@ def test_every_setting_the_code_reads_is_forwarded(compose_file):
 # Names in .env.example that are not read in app/. Add a name only with its
 # reason:
 # - HF_HOME: read by the Hugging Face library. With the Compose files, it is
-#   always set to CACHE_DIR.
+#   set from a host HF_HOME if given, otherwise CACHE_DIR.
 # - HF_HUB_OFFLINE: read by the Hugging Face library.
 # - RAY_DASHBOARD_PORT: used only in the port mapping of the Compose files.
 TEMPLATE_ONLY = {"HF_HOME", "HF_HUB_OFFLINE", "RAY_DASHBOARD_PORT"}
