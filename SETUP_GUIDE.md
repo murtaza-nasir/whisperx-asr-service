@@ -25,7 +25,7 @@ This guide walks you through setting up the WhisperX ASR service for use with Sp
 
 ### Software
 
-1. **Docker and Docker Compose**
+1. **Docker and Docker Compose** (Compose 2.24 or later)
    ```bash
    # Install Docker
    curl -fsSL https://get.docker.com -o get-docker.sh

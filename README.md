@@ -84,7 +84,7 @@ figures for concurrent requests and larger batches.*
 
 ### Software Requirements
 
-- **Docker** and **Docker Compose**
+- **Docker** and **Docker Compose** 2.24 or later
 - **NVIDIA Docker Runtime** (for GPU support)
 - **Hugging Face Account** (for speaker diarization models)
 
@@ -247,10 +247,10 @@ cp .env.example .env
 nano .env
 ```
 
-The compose files load `.env` into the container with `env_file`, so every
-variable set there reaches the service. Entries under `environment:` take
-precedence over the file and provide the defaults, and the file is optional:
-without it, only those defaults apply.
+All variables in `.env` are loaded into the container. The entries under
+`environment:` in the Compose file take precedence and supply the defaults.
+Without a `.env` file, only the defaults apply. With `--env-file`, the variables
+of `.env` are still loaded as well.
 
 ### 3. Build and Run
 
