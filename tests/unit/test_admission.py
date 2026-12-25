@@ -17,6 +17,12 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def _clear_admission_env(monkeypatch):
+    for key in ("MAX_AUDIO_SECONDS", "MAX_INFLIGHT_AUDIO_SECONDS", "MAX_QUEUED_AUDIO_SECONDS",
+                "MAX_QUEUED_REQUESTS", "QUEUE_WAIT_TIMEOUT_SECONDS"):
+        monkeypatch.delenv(key, raising=False)
+
+
 def test_everything_is_off_by_default(monkeypatch):
     for key in ("MAX_AUDIO_SECONDS", "MAX_INFLIGHT_AUDIO_SECONDS", "MAX_QUEUED_AUDIO_SECONDS",
                 "MAX_QUEUED_REQUESTS", "QUEUE_WAIT_TIMEOUT_SECONDS"):
@@ -57,6 +63,38 @@ def test_settings_from_env(monkeypatch):
         "max_queued_audio_seconds": 43200, "max_queued_requests": 8,
         "queue_wait_timeout_seconds": 1200,
     }
+
+
+@pytest.mark.parametrize("key,value", [
+    ("MAX_QUEUED_AUDIO_SECONDS", "3600"),
+    ("MAX_QUEUED_REQUESTS", "4"),
+    ("QUEUE_WAIT_TIMEOUT_SECONDS", "60"),
+])
+def test_queue_bounds_without_an_inflight_limit_warn(monkeypatch, caplog, key, value):
+    _clear_admission_env(monkeypatch)
+    monkeypatch.setenv(key, value)
+    caplog.set_level("WARNING")
+    c = AdmissionController.from_env()
+    assert c.max_inflight == 0
+    assert "have no effect" in caplog.text
+    assert "MAX_INFLIGHT_AUDIO_SECONDS is 0" in caplog.text
+
+
+def test_queue_bounds_with_an_inflight_limit_do_not_warn(monkeypatch, caplog):
+    _clear_admission_env(monkeypatch)
+    monkeypatch.setenv("MAX_INFLIGHT_AUDIO_SECONDS", "3600")
+    monkeypatch.setenv("MAX_QUEUED_REQUESTS", "4")
+    caplog.set_level("WARNING")
+    c = AdmissionController.from_env()
+    assert c.max_queued_requests == 4
+    assert "have no effect" not in caplog.text
+
+
+def test_no_queue_bounds_do_not_warn(monkeypatch, caplog):
+    _clear_admission_env(monkeypatch)
+    caplog.set_level("WARNING")
+    AdmissionController.from_env()
+    assert "have no effect" not in caplog.text
 
 
 def test_a_file_over_the_length_limit_is_refused():

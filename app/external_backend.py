@@ -44,7 +44,18 @@ BASE_URL = _env("EXTERNAL_ASR_BASE_URL").rstrip("/")
 API_KEY = _env("EXTERNAL_ASR_API_KEY")
 MODEL = _env("EXTERNAL_ASR_MODEL")
 MODE = _env("EXTERNAL_ASR_MODE", "transcriptions").lower()
+if MODE not in ("transcriptions", "chat"):
+    logger.warning(
+        f"EXTERNAL_ASR_MODE={MODE!r} is not transcriptions or chat; "
+        "using transcriptions"
+    )
+    MODE = "transcriptions"
 CHUNK_SECONDS = int(_env("EXTERNAL_ASR_CHUNK_SECONDS", "300") or "300")
+if MODE != "chat" and CHUNK_SECONDS != 300:
+    logger.warning(
+        f"EXTERNAL_ASR_CHUNK_SECONDS={CHUNK_SECONDS!r} has no effect unless "
+        "EXTERNAL_ASR_MODE=chat; chunking applies only in chat mode"
+    )
 TIMEOUT_SECONDS = int(_env("EXTERNAL_ASR_TIMEOUT_SECONDS", "600") or "600")
 # Aligner selection. "auto" (default) uses Wav2Vec2 when the provider
 # returns timestamped segments and the Qwen forced aligner otherwise.
