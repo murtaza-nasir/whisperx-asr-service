@@ -2,7 +2,7 @@
 
 ASR API powered by WhisperX with speaker diarization, word-level timestamps, and OpenAI-compatible endpoints. Built for self-hosters running [Speakr](https://github.com/murtaza-nasir/speakr) or similar applications.
 
-Source, configuration reference, full API documentation, and changelog: https://github.com/murtaza-nasir/whisperx-asr-service
+Source, configuration reference, full API documentation: https://github.com/murtaza-nasir/whisperx-asr-service. Changelog: https://github.com/murtaza-nasir/whisperx-asr-service/blob/main/CHANGELOG.md
 
 ## Image variants
 

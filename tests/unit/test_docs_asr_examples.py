@@ -12,7 +12,7 @@ import pytest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-DOC_FILES = ("README.md", "DOCKERHUB.md", "SETUP_GUIDE.md", "test-api.sh")
+DOC_FILES = ("README.md", "docs/api-documentation.md", "DOCKERHUB.md", "SETUP_GUIDE.md", "test-api.sh")
 
 QUERY_PARAMETERS = (
     "task", "language", "initial_prompt", "hotwords", "word_timestamps",
