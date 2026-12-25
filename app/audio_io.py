@@ -80,6 +80,12 @@ class AudioDecodeError(RuntimeError):
     pass
 
 
+# Client-visible message for a decode failure. The ffmpeg stderr behind
+# AudioDecodeError names server-side temp paths, so the full exception text
+# stays in server logs only and never reaches a response body.
+DECODE_ERROR_MESSAGE = "Could not decode the uploaded audio file."
+
+
 def ffmpeg_decode_args(src: str, dst: str, sr: int = SAMPLE_RATE) -> List[str]:
     """The ffmpeg command of whisperx.audio.load_audio, writing to `dst`
     instead of stdout. Keep the two in step (tests/unit/test_audio_io.py)."""

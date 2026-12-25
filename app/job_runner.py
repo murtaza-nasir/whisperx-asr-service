@@ -71,11 +71,12 @@ def classify_error(exc: BaseException) -> str:
     return "internal"
 
 
-def disabled_response() -> JSONResponse:
+def disabled_response(
+    detail: str = "Asynchronous jobs are disabled (ASYNC_JOBS_ENABLED=false).",
+) -> JSONResponse:
     return JSONResponse(
         status_code=404,
-        content={"error": "not_found",
-                 "detail": "Asynchronous jobs are disabled (ASYNC_JOBS_ENABLED=false)."},
+        content={"error": "not_found", "detail": detail},
     )
 
 
