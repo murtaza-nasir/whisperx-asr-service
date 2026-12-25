@@ -34,6 +34,14 @@ services:
     tmpfs:
       - /ray-tmp:size=2g,exec
 
+    # Load every variable from .env into the container. The environment
+    # entries below still win over the file and supply the defaults, so a
+    # variable that is not listed there is no longer silently ignored.
+    # The file is optional: without it, only the defaults below apply.
+    env_file:
+      - path: .env
+        required: false
+
     environment:
       # Suppress pyannote's torchcodec UserWarning in all processes (including Ray workers)
       - PYTHONWARNINGS=ignore::UserWarning
