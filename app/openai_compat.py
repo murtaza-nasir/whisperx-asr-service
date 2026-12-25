@@ -88,7 +88,7 @@ async def openai_validation_error_handler(request: Request, exc: RequestValidati
     """Return validation errors on /v1 in the OpenAI error format.
 
     The endpoint parameters are validated by FastAPI before the handler runs,
-    for example a missing `model` or `file`, an unknown `response_format` or
+    for example a missing `file`, an unknown `response_format` or
     an out-of-range `temperature`. For every other path (/asr, /jobs, /health,
     etc.), the response is the 422 of FastAPI.
     """
@@ -268,8 +268,8 @@ async def process_audio(
     """
     try:
         # Validate model: every name /v1/models lists is accepted. The field
-        # stays required, as in the OpenAI API; an empty value uses the
-        # server's default model.
+        # is optional; an empty or omitted value uses the server's default
+        # model (see resolve_model_name).
         try:
             whisperx_model = resolve_model_name(model)
         except InvalidModelError as e:
@@ -384,7 +384,7 @@ async def process_audio(
 async def create_transcription(
     request: Request,
     file: UploadFile = File(..., description="Audio file to transcribe"),
-    model: str = Form(..., description="Model ID (whisper-1, large-v3, etc.)"),
+    model: str = Form("", description="Model ID (whisper-1, large-v3, etc.); empty or omitted uses the server default model"),
     language: Optional[str] = Form(None, description="ISO-639-1 language code"),
     prompt: Optional[str] = Form(None, description="Guidance text/context"),
     hotwords: Optional[str] = Form(None, description="Hotwords/phrases to bias transcription"),
@@ -421,7 +421,7 @@ async def create_transcription(
 async def create_translation(
     request: Request,
     file: UploadFile = File(..., description="Audio file to translate"),
-    model: str = Form(..., description="Model ID (whisper-1, large-v3, etc.)"),
+    model: str = Form("", description="Model ID (whisper-1, large-v3, etc.); empty or omitted uses the server default model"),
     prompt: Optional[str] = Form(None, description="Guidance text/context"),
     hotwords: Optional[str] = Form(None, description="Hotwords/phrases to bias transcription"),
     response_format: ResponseFormat = Form(
