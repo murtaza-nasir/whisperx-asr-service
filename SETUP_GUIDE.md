@@ -401,7 +401,7 @@ Speakr will use the model specified in its requests. A request that names no mod
 - `distil-large-v2`, `distil-large-v3`, `distil-medium.en`, `distil-small.en` - Distilled variants (the `.en` ones are English-only)
 - `turbo` - Same weights as `large-v3-turbo`
 
-A request may also name an OpenAI-style alias such as `whisper-1` or `whisper-large-v3`, a Hugging Face id (`org/repo`), or a local model directory. `GET /v1/models` lists the canonical names the service allows.
+OpenAI-style aliases such as `whisper-1` or `whisper-large-v3`, Hugging Face ids (`org/repo`) and local model directories are also accepted. For the list of allowed names, see `GET /v1/models`.
 
 Models are downloaded on first use and cached.
 

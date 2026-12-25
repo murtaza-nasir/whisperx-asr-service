@@ -1,14 +1,14 @@
 # WhisperX ASR API Service
 
-[![Version](https://img.shields.io/badge/version-0.5.3-blue.svg)](https://github.com/murtaza-nasir/whisperx-asr-service/releases/tag/v0.5.3)
+[![Version](https://img.shields.io/github/v/release/murtaza-nasir/whisperx-asr-service?label=version&color=blue)](https://github.com/murtaza-nasir/whisperx-asr-service/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Docker Build](https://github.com/murtaza-nasir/whisperx-asr-service/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/murtaza-nasir/whisperx-asr-service/actions/workflows/docker-publish.yml)
 [![Docker Pulls](https://img.shields.io/docker/pulls/learnedmachine/whisperx-asr-service)](https://hub.docker.com/r/learnedmachine/whisperx-asr-service)
 [![GPU Recommended](https://img.shields.io/badge/GPU%20Recommended-NVIDIA%20CUDA-76B900.svg)](https://developer.nvidia.com/cuda-zone)
 
-**Stable for self-hosted, single-operator use**
+**For self-hosted, single-operator use**
 
-A simple ASR API service powered by WhisperX for transcription with speaker diarization. Built for self-hosters running [Speakr](https://github.com/murtaza-nasir/speakr) or similar applications. It is intended for a single trusted operator, not a hosted multi-tenant service; see [Limitations](#limitations) and [Security Notes](#security-notes).
+A simple ASR API service powered by WhisperX for transcription with speaker diarization. Built for self-hosters running [Speakr](https://github.com/murtaza-nasir/speakr) or similar applications. See [Limitations](#limitations) and [Security Notes](#security-notes).
 
 > **Two Docker image variants are published per release.**
 >
@@ -30,13 +30,13 @@ A simple ASR API service powered by WhisperX for transcription with speaker diar
 
 ## Limitations
 
-- **Single-operator service**: No user accounts, roles, or per-client quotas, and no hosted multi-tenant operation. API keys can separate clients, but they are not accounts.
-- **You secure the deployment**: By default no API key is required, and the Compose files publish port 9000 on all host interfaces. Set `API_KEY`, restrict access to localhost or a trusted LAN, and put the service behind an HTTPS reverse proxy outside a trusted network. See [Security Notes](#security-notes).
-- **Limits are global**: File-size, queue, and admission limits (when enabled) bound the total work of the service; they do not guarantee any client a share of it.
-- **GPU recommended, not required**: CPU-only operation works with `DEVICE` set to `cpu`, `COMPUTE_TYPE` set to `int8`, and `BATCH_SIZE` 1-2, but it is slow and only tiny/base/small models are realistic on CPU. The shipped Compose files default to CUDA and reserve a GPU; an NVIDIA GPU (~5GB VRAM covers the large models) is recommended for real use.
+- **Single-operator service**: There are no user accounts, roles or quotas per client. An [API key](#api-key) is optional.
+- **Open by default**: No API key is required, and port 9000 is published on all host interfaces. See [Security Notes](#security-notes) before use outside a trusted network.
+- **Global limits**: The queue and admission limits apply to the service as a whole and not to each client.
+- **GPU recommended, not required**: ~5GB VRAM covers the large models. For use without a GPU, set `DEVICE=cpu`, `COMPUTE_TYPE=int8` and `BATCH_SIZE=1` or `2`, and remove the GPU reservation from the Compose file. Transcription on a CPU is slow, and only the tiny, base and small models are practical.
 - **File size limits**: Large audio files (>1GB) can cause out-of-memory errors
 - **VRAM usage**: Memory consumption increases with file size and diarization
-- **Breaking changes are possible in 0.x**: There is no stability policy yet. Pin the version you run and read the release notes before upgrading.
+- **Breaking changes are possible in 0.x**: Pin the version you run and read the release notes before upgrading.
 
 ## How It Works
 
@@ -59,16 +59,16 @@ GPU memory requirements vary by model size:
 
 | Whisper Model | VRAM Required (with diarization) | Suitable GPUs |
 |---------------|----------------------------------|---------------|
-| tiny, tiny.en, base, base.en | ~1GB | Any CUDA GPU with 2GB+ |
-| small, small.en | ~1.5GB | GTX 1660, RTX 2060, or better |
-| medium, medium.en, distil-large-v2, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo | ~3GB | RTX 2070, RTX 3060, or better |
-| large, large-v1, large-v2, large-v3 | ~5GB | RTX 3060 8GB, RTX 2080, **RTX 3090**, or better |
+| tiny, base | ~1GB | Any CUDA GPU with 2GB+ |
+| small | ~1.5GB | GTX 1660, RTX 2060, or better |
+| medium, distil-large-v3.5, large-v3-turbo | ~3GB | RTX 2070, RTX 3060, or better |
+| large-v2, large-v3 | ~5GB | RTX 3060 8GB, RTX 2080, **RTX 3090**, or better |
 
 *Note: Measured on an RTX 3090 (float16, batch 16) running transcription +
 alignment + pyannote community-1 diarization. Leave headroom above these
 figures for concurrent requests and larger batches.*
 
-`distil-small.en` and `distil-medium.en` are also accepted, and as distilled variants they fit within the `small` and `medium` rows above.
+For the other accepted models, see [Model Selection](docs/configuration.md#model-selection).
 
 **Minimum Configuration (small/medium models):**
 - GPU: NVIDIA GPU with 6GB VRAM (e.g. RTX 2060) or better

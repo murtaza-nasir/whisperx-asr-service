@@ -439,7 +439,7 @@ transcription, alignment, and pyannote diarization. Peak VRAM occurs during
 transcription; alignment and diarization add little on top. Actual peaks vary
 somewhat with audio content and batch size.
 
-Other accepted canonical names are not measured here: `tiny.en`, `base.en`, `small.en` and `medium.en` (English-only variants of `tiny`, `base`, `small` and `medium`), `large` (the same weights as `large-v3`), `large-v1`, `distil-large-v2`, `distil-large-v3`, `distil-medium.en`, `distil-small.en`, and `turbo` (the same weights as `large-v3-turbo`).
+The other accepted models were not measured: `tiny.en`, `base.en`, `small.en` and `medium.en` (English-only variants of `tiny`, `base`, `small` and `medium`), `large` (the same weights as `large-v3`), `large-v1`, `distil-large-v2`, `distil-large-v3`, `distil-medium.en`, `distil-small.en`, and `turbo` (the same weights as `large-v3-turbo`).
 
 **Recommendation:**
 - Use `large-v3` for best quality (fits comfortably in 6GB+ VRAM)
