@@ -40,12 +40,29 @@ def _env(name: str, default: str = "") -> str:
     return value.strip()
 
 
+def _env_int(name: str, default: int) -> int:
+    """Integer env var; unset, empty or unparseable values give the default.
+    (Same rule as app.queue._env_int; kept local to this module.)"""
+    value = (os.getenv(name) or "").strip()
+    try:
+        return int(value) if value else default
+    except ValueError:
+        logger.warning(f"{name}={value!r} is not an integer; using {default}")
+        return default
+
+
 BASE_URL = _env("EXTERNAL_ASR_BASE_URL").rstrip("/")
 API_KEY = _env("EXTERNAL_ASR_API_KEY")
 MODEL = _env("EXTERNAL_ASR_MODEL")
 MODE = _env("EXTERNAL_ASR_MODE", "transcriptions").lower()
-CHUNK_SECONDS = int(_env("EXTERNAL_ASR_CHUNK_SECONDS", "300") or "300")
-TIMEOUT_SECONDS = int(_env("EXTERNAL_ASR_TIMEOUT_SECONDS", "600") or "600")
+CHUNK_SECONDS = _env_int("EXTERNAL_ASR_CHUNK_SECONDS", 300)
+if CHUNK_SECONDS < 1:
+    logger.warning(f"EXTERNAL_ASR_CHUNK_SECONDS={CHUNK_SECONDS!r} is below 1; using 1")
+    CHUNK_SECONDS = 1
+TIMEOUT_SECONDS = _env_int("EXTERNAL_ASR_TIMEOUT_SECONDS", 600)
+if TIMEOUT_SECONDS < 1:
+    logger.warning(f"EXTERNAL_ASR_TIMEOUT_SECONDS={TIMEOUT_SECONDS!r} is below 1; using 1")
+    TIMEOUT_SECONDS = 1
 # Aligner selection. "auto" (default) uses Wav2Vec2 when the provider
 # returns timestamped segments and the Qwen forced aligner otherwise.
 # "qwen" forces the Qwen aligner even for timestamped responses, which is
