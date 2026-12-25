@@ -11,7 +11,7 @@
 **New**
 
 - **Log level:** the level of the log is set with `LOG_LEVEL`. The default is `INFO`. In Ray Serve mode, only the watchdog messages are affected.
-- **Reverse proxy examples:** the README has examples for HTTPS with Caddy and nginx. See [Reverse proxy with HTTPS](README.md#reverse-proxy-with-https).
+- **Reverse proxy examples:** examples for HTTPS with Caddy and nginx are now in the README. See [Reverse proxy with HTTPS](README.md#reverse-proxy-with-https).
 - The configuration reference, the API documentation and the changelog are now in separate files.
 
 **Fixes**
@@ -181,35 +181,35 @@
 
 **Upgrade notes**
 
-- **Bare major-version image tags are no longer published for the default and Blackwell images:** they now publish `X.Y.Z`, `X.Y` and the rolling `latest`/`blackwell` tags only. Deployments pinned to `:0` or `:0-blackwell` need to move to a rolling tag or a versioned one.
+- **Major-version image tags are no longer published for the default and Blackwell images:** only `X.Y.Z`, `X.Y` and the rolling `latest`/`blackwell` tags are published. Deployments pinned to `:0` or `:0-blackwell` must be changed to a rolling tag or a versioned one.
 
 **New**
 
-- **External ASR backend (#22):** with `ASR_BACKEND=external`, only transcription is outsourced to an OpenAI-compatible API; alignment, diarization, speaker embeddings and voice profiles keep running locally. It requires `EXTERNAL_ASR_BASE_URL` and `EXTERNAL_ASR_MODEL`, with optional `EXTERNAL_ASR_API_KEY` and `EXTERNAL_ASR_MODE` (default `transcriptions`). Timestamped `audio/transcriptions` responses feed the Wav2Vec2 alignment stage directly, while text-only responses, including `EXTERNAL_ASR_MODE=chat`, are word-timestamped by the Qwen forced aligner, with speaker-turn resegmentation when diarization runs. `EXTERNAL_ASR_ALIGNER=qwen` forces the Qwen aligner for timestamped responses too. Audio leaves the machine only when this backend is explicitly enabled.
-- **DGX Spark image variant:** `:spark`, `:X.Y-spark` and `:X.Y.Z-spark` publish an arm64, CUDA 13, torch 2.12 image built by a dedicated workflow. The tested-hardware note now states that only the default images are validated by the maintainer (RTX 3090); the blackwell and spark variants rely on community validation.
-- **`ALIGN_DEVICE`:** setting `ALIGN_DEVICE=cpu` runs Wav2Vec2 alignment on the CPU and keeps the alignment model out of VRAM. It defaults to `DEVICE`, so behaviour is unchanged unless set.
-- **Idle model eviction extended:** the keep-alive sweep now also unloads the per-language alignment models and the diarization pipeline once they exceed `MODEL_KEEP_ALIVE_SECONDS`, reusing the existing keep-alive controls.
+- **External ASR backend (#22):** with `ASR_BACKEND=external`, the audio is transcribed by an OpenAI-compatible API. Alignment, diarization, speaker embeddings and voice profiles are still computed locally. `EXTERNAL_ASR_BASE_URL` and `EXTERNAL_ASR_MODEL` are required. `EXTERNAL_ASR_API_KEY` and `EXTERNAL_ASR_MODE` (default `transcriptions`) are optional. Responses with timestamps are aligned with Wav2Vec2, or with the Qwen forced aligner when `EXTERNAL_ASR_ALIGNER=qwen` is set. For text-only responses, including those with `EXTERNAL_ASR_MODE=chat`, the word timestamps are produced with the Qwen forced aligner, and the segments are rebuilt at speaker turns when diarization is used. Audio is sent to another machine only when this backend is enabled.
+- **DGX Spark image variant:** an arm64 image with CUDA 13 and torch 2.12 is published as `:spark`, `:X.Y-spark` and `:X.Y.Z-spark`. Only the default images are tested by the maintainer (RTX 3090). The Blackwell and Spark variants are tested by the community.
+- **`ALIGN_DEVICE`:** with `ALIGN_DEVICE=cpu`, the Wav2Vec2 alignment is run on the CPU, and no VRAM is used for the alignment model. The default is the value of `DEVICE`.
+- **Idle model eviction extended:** the alignment models and the diarization pipeline are now also unloaded after `MODEL_KEEP_ALIVE_SECONDS` without use.
 
 **Improvements**
 
-- **Smaller image:** the image is restructured on an ubuntu base with a single pip layer, shrinking the default variant from 27.3 GB to 7.2 GB on disk and the Blackwell variant from 17+ GB to 8.6 GB.
-- **`HF_HOME` defaults to `/.cache` in the image:** deployments that do not forward `HF_HOME` no longer cache pyannote models in the container filesystem, where they disappeared when the container was recreated. The cache volume is now authoritative regardless of deployment configuration.
-- **Keep-alive settings forwarded in Compose:** `MODEL_KEEP_ALIVE_SECONDS` and `MODEL_EVICTION_INTERVAL_SECONDS` were missing from the compose forwarding lists, so setting them in `.env` had no effect. The README also notes that `:latest` serves CPU deployments.
-- **Ray Serve protobuf pin:** the image pins protobuf below 7, which removed `FieldDescriptor.label` that Ray Serve still uses. A cache-cold build otherwise resolved protobuf 7.x and Ray mode crashed at startup.
+- **Smaller image:** the size on disk is reduced from 27.3 GB to 7.2 GB for the default variant and from 17+ GB to 8.6 GB for the Blackwell variant.
+- **`HF_HOME` defaults to `/.cache` in the image:** when `HF_HOME` was not set, the pyannote models were stored in the container filesystem and lost when the container was recreated. They are now stored in the cache volume.
+- **Keep-alive settings in Compose:** `MODEL_KEEP_ALIVE_SECONDS` and `MODEL_EVICTION_INTERVAL_SECONDS` were ignored when set in `.env`, because they were missing from the Compose files.
+- **Ray Serve protobuf pin:** protobuf is pinned below 7 in the image. `FieldDescriptor.label`, which is used in Ray Serve, was removed in protobuf 7. Without the pin, Ray mode failed at startup in newly built images.
 
 ### v0.4.0 (2026-08-07)
 
 **New**
 
-- **Experimental Qwen3-ASR backend:** `ASR_BACKEND=qwen3` transcribes with Qwen3-ASR and produces word timestamps with the Qwen3 forced aligner, both loaded through stock transformers (>= 5.13, now included in the image). `QWEN3_ASR_MODEL` and `QWEN3_ALIGNER_MODEL` select the models, and `QWEN3_CHUNK_SECONDS` and `QWEN3_DEFAULT_CONTEXT` tune chunking and context. When a language is provided with the request, code-switched audio is transcribed verbatim, and hotwords and `initial_prompt` act as free-text context. A requested Whisper model name is ignored with this backend, and `task=translate` falls back to the whisper backend. The default whisper backend is unaffected.
-- **Resegmentation at speaker turns:** segments are rebuilt at speaker-change boundaries after diarization, so rapid turns are no longer merged into one speaker's segment. This is always on for the qwen3 backend and opt-in with `RESEGMENT_BY_SPEAKER` for the whisper backend.
-- **Diarization tuning:** the pyannote diarization pipeline can be tuned through `DIARIZE_CLUSTERING_THRESHOLD`, `DIARIZE_MIN_DURATION_OFF` and `DIARIZE_FILL_NEAREST`, with `DIARIZE_PARAM_OVERRIDES` as a JSON escape hatch. All default to no change, so output is unchanged unless a value is provided. `tests/diarize_sweep.py` compares speaker and turn counts across parameter sets on a single audio file.
+- **Experimental Qwen3-ASR backend:** with `ASR_BACKEND=qwen3`, the audio is transcribed with Qwen3-ASR, and the word timestamps are produced with the Qwen3 forced aligner. Both are loaded with transformers (>= 5.13, now included in the image). The models are selected with `QWEN3_ASR_MODEL` and `QWEN3_ALIGNER_MODEL`, and chunking and context are set with `QWEN3_CHUNK_SECONDS` and `QWEN3_DEFAULT_CONTEXT`. When a language is given in the request, code-switched audio is transcribed verbatim. Hotwords and `initial_prompt` are used as free-text context. A Whisper model name in the request is ignored, and the whisper backend is used for `task=translate`. The default backend is still whisper.
+- **Resegmentation at speaker turns:** segments are rebuilt at speaker changes after diarization, so rapid turns are no longer merged into one speaker's segment. This is always on for the qwen3 backend. For the whisper backend, set `RESEGMENT_BY_SPEAKER=true`.
+- **Diarization tuning:** the pyannote pipeline can be tuned with `DIARIZE_CLUSTERING_THRESHOLD`, `DIARIZE_MIN_DURATION_OFF` and `DIARIZE_FILL_NEAREST`. Other parameters can be set as JSON in `DIARIZE_PARAM_OVERRIDES`. The defaults are unchanged. Speaker and turn counts for several parameter sets can be compared on one audio file with `tests/diarize_sweep.py`.
 
 **Fixes**
 
-- **Blackwell moving tag published:** the `:blackwell` tag had never been published because the CI tagging expression was false on the release tag push that triggers the workflow. It is now built on each release alongside the version-suffixed tags.
-- **Offline cache paths corrected:** pyannote and Hugging Face models live under `/.cache/hub`, not `/.cache/huggingface/hub`. The air-gapped transfer documentation also states that the model cache is a named Docker volume that `docker commit` does not capture, with the steps to export it and bind-mount it on the target machine.
-- **VRAM figures corrected:** the README VRAM table is replaced with measured values (the previous figures were roughly 2x inflated), with rows added for distil-large-v3.5 and large-v3-turbo.
+- **Rolling Blackwell tag:** the `:blackwell` tag was missing because of an error in the release workflow. It is now published with each release.
+- **Offline cache paths corrected:** the pyannote and Hugging Face models are stored in `/.cache/hub`. The path in the documentation was `/.cache/huggingface/hub`. The model cache is a named Docker volume and is not included in the output of `docker commit`. The steps to export the volume and mount it on another machine are now in the documentation.
+- **VRAM figures corrected:** the VRAM table in the README now has measured values. The previous figures were about twice as high. Rows for distil-large-v3.5 and large-v3-turbo were added.
 
 ### v0.3.2 (2026-05-03)
 
@@ -249,12 +249,12 @@
 
 **New**
 
-- **Per-request hotwords and `initial_prompt`:** hotwords bias the beam search decoder toward specific words, and combined with `initial_prompt` on `/asr` they fix common Whisper misspellings of brand names, acronyms and domain-specific terms. Hotwords are wired through `/asr`, `/v1/audio/transcriptions` and `/v1/audio/translations` in both serve modes; on the OpenAI endpoints, `prompt` is used as hotwords when `hotwords` is absent (it was previously ignored there).
+- **Hotwords and `initial_prompt` per request:** with hotwords, the transcription is biased toward the given words. Together with `initial_prompt` on `/asr`, common misspellings of brand names, acronyms and technical terms can be corrected. Hotwords are accepted by `/asr`, `/v1/audio/transcriptions` and `/v1/audio/translations` in both serve modes. On the OpenAI endpoints, `prompt` is used as hotwords when `hotwords` is not given. It was ignored before.
 
 **Fixes**
 
-- **`initial_prompt` is passed correctly:** it was incorrectly passed as a keyword argument to WhisperX's `transcribe()`, which does not accept it. Both `initial_prompt` and hotwords are now set on the model options before transcription and reset afterwards.
-- **GPU pinning documentation:** the variable is now documented as `CUDA_VISIBLE_DEVICES`, not `NVIDIA_VISIBLE_DEVICES`.
+- **`initial_prompt`:** the parameter was passed to `transcribe()` in WhisperX, where it is not accepted. `initial_prompt` and hotwords are now set in the model options before each transcription and reset afterwards.
+- **GPU selection in the documentation:** the variable is now given as `CUDA_VISIBLE_DEVICES`. It was given as `NVIDIA_VISIBLE_DEVICES` before.
 
 ### v0.3.0 (2026-02-28)
 - Thread-safe model loading with double-checked locking for concurrent request safety

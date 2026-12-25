@@ -1,16 +1,14 @@
-"""Single logging configuration for the simple (uvicorn) mode.
+"""Logging configuration for the simple (uvicorn) mode.
 
-Every Python logger the service launches itself with - ``app`` modules,
-uvicorn, the ``whisperx``/``pyannote`` libraries and Python ``warnings`` -
-ends up on one handler on the root logger, with one format. The level comes
-from ``LOG_LEVEL`` (default ``INFO``); the ML libraries keep a floor of
-``INFO`` so a ``DEBUG`` request does not flood the log with third-party
-verbosity that this repo cannot control.
+The records of the ``app`` modules, uvicorn, ``whisperx``, ``pyannote``,
+Lightning and Python ``warnings`` are written by one handler on the root
+logger, in one format. The level is set with ``LOG_LEVEL`` (default ``INFO``).
+For the ML libraries, the level is never below ``INFO``, because their
+``DEBUG`` output is very long.
 
-Not covered here: shell echoes in ``entrypoint.sh`` that run before Python
-starts, Ray's own binaries and, for now, Ray Serve mode
-(``app/serve_app.py`` / ``app/serve_deployments.py``), which needs its own
-variant that does not fight ``ray.serve`` handlers.
+Not included: the ``echo`` lines in ``entrypoint.sh``, the output of the Ray
+binaries, and Ray Serve mode (``app/serve_app.py`` and
+``app/serve_deployments.py``), where handlers are installed by ``ray.serve``.
 """
 
 import json
@@ -19,8 +17,7 @@ import os
 import sys
 from pathlib import Path
 
-# No datefmt on purpose: the default asctime rendering appends milliseconds
-# (",123") on every supported Python, while a strftime datefmt drops them.
+# Without a datefmt, the time includes milliseconds (",123").
 LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
 ML_LOGGERS = ("whisperx", "pyannote", "pytorch_lightning", "lightning")
@@ -42,8 +39,7 @@ _HANDLER_TAG = "_whisperx_asr_app_handler"
 def resolve_level(value=None) -> int:
     """Parse a level name (or ``LOG_LEVEL`` when ``value`` is None).
 
-    Raises ``ValueError`` for anything that is not a known level name or a
-    number in the range ``logging`` accepts.
+    Raises ``ValueError`` for an unknown name or a number outside 1-50.
     """
     if isinstance(value, bool):
         raise ValueError(f"unknown log level: {value!r}")
@@ -70,13 +66,12 @@ def uvicorn_log_config_path() -> Path:
 
 
 def uvicorn_log_config() -> dict:
-    """Logging config for uvicorn: its loggers propagate to the root handler
-    installed by :func:`setup_logging` instead of printing uvicorn's own
-    ``INFO: ...`` lines. Loaded from the JSON file the container entrypoint
-    passes with ``--log-config``, so both launch paths share one definition.
-    Launch paths pass the file path, not this dict: in uvicorn 0.54 the
-    path branch applies the JSON verbatim, while the dict branch expects
-    its own formatter entries when ``use_colors`` is a bool.
+    """Logging config for uvicorn, in which its records are passed to the root
+    handler of :func:`setup_logging`.
+
+    Pass the path of the JSON file to uvicorn, and not this dict: with a dict,
+    formatter entries are required in uvicorn 0.54 when ``use_colors`` is a
+    bool.
     """
     return json.loads(uvicorn_log_config_path().read_text())
 
@@ -95,8 +90,8 @@ def _existing_loggers(prefixes) -> list:
 def route_library_loggers(level=None) -> None:
     """Send the uvicorn and ML library loggers to the root handler.
 
-    Lightning adds a console handler and sets its own level when it is
-    imported, so this is called again after the imports of the app.
+    A console handler and a level are set by Lightning when it is imported, so
+    this is called again after the imports of the app.
     """
     if level is None:
         level = logging.getLogger().level
@@ -114,17 +109,17 @@ def route_library_loggers(level=None) -> None:
         ml_logger.setLevel(ml_level)
         ml_logger.propagate = True
 
-    # whisperx installs its own handler and format when its logger has no
-    # handler, so it is given one without output.
+    # When the "whisperx" logger does not have a handler, one with another
+    # format is installed by the library. A handler without output prevents it.
     logging.getLogger("whisperx").addHandler(logging.NullHandler())
 
 
 def setup_logging(level=None) -> int:
-    """Install the single root handler and re-point third-party loggers.
+    """Install the root handler and route the library loggers to it.
 
-    Idempotent: calling it again replaces the handler installed by the
-    previous call instead of stacking another one. Returns the resolved
-    level. An invalid ``LOG_LEVEL`` falls back to ``INFO`` with a warning.
+    When this is called again, the handler of the previous call is replaced.
+    Returns the level. If ``LOG_LEVEL`` is invalid, ``INFO`` is used and a
+    warning is logged.
     """
     invalid = None
     try:

@@ -397,7 +397,7 @@ Speakr will use the model specified in its requests. A request that names no mod
 - `large-v2` - Excellent quality, slow
 - `large-v3` - Best quality, slow
 - `tiny.en`, `base.en`, `small.en`, `medium.en` - English-only variants of `tiny`, `base`, `small` and `medium`
-- `large`, `large-v1` - Additional large variants (`large` loads the same weights as `large-v3`)
+- `large`, `large-v1` - Additional large variants (`large` has the same weights as `large-v3`)
 - `distil-large-v2`, `distil-large-v3`, `distil-medium.en`, `distil-small.en` - Distilled variants (the `.en` ones are English-only)
 - `turbo` - Same weights as `large-v3-turbo`
 

@@ -105,8 +105,8 @@ def _load_aligner():
 def _language_name(language: Optional[str]) -> Optional[str]:
     """Resolve a code or name to the canonical full name, None if unknown.
 
-    Looked up in the table itself: the helper function in transformers has
-    changed its module and its arguments between 5.x releases.
+    The table is used directly, because the module and the arguments of the
+    helper function in transformers differ between 5.x releases.
     """
     if not language:
         return None
@@ -131,10 +131,10 @@ _WORD_SPLITTER_PACKAGES = {"Japanese": "nagisa", "Korean": "soynlp"}
 def _aligner_language(language: Optional[str]) -> str:
     """Language name for the forced aligner, "English" where it has no other.
 
-    The aligner refuses languages outside its own, shorter list, and Japanese
-    and Korean without their word-splitting package. The name only selects how
-    the text is split into words. "English" selects the general rule: words
-    separated by spaces, and single Chinese characters.
+    An error is raised by the aligner for languages that are not in its own,
+    shorter list, and for Japanese and Korean without their word-splitting
+    package. The name is used only to split the text into words. With
+    "English", the text is split at spaces and into single Chinese characters.
     """
     name = _language_name(language)
     if name is None:

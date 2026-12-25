@@ -37,7 +37,7 @@ from typing import List, Optional
 
 from app.logging_setup import setup_logging
 
-# Explicit name: as ``python -m app.watchdog`` __name__ would be "__main__".
+# With ``python -m app.watchdog``, __name__ is "__main__".
 logger = logging.getLogger("app.watchdog")
 
 

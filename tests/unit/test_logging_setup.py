@@ -1,7 +1,7 @@
 """One handler and one format for app, uvicorn, ML libraries and warnings.
 
 ``LOG_LEVEL`` (default INFO) drives the root and ``app`` levels; the ML
-libraries keep an INFO floor. Global logging/warnings state is restored
+libraries are never below INFO. Global logging/warnings state is restored
 after every test.
 """
 
@@ -64,7 +64,7 @@ def test_default_level_is_info_without_env(monkeypatch):
     assert logging.getLogger("app").level == logging.INFO
     (handler,) = app_handlers()
     assert handler.formatter._fmt == logging_setup.LOG_FORMAT
-    # No datefmt: the default asctime rendering is what carries milliseconds.
+    # Without a datefmt, the time includes milliseconds.
     assert handler.formatter.datefmt is None
 
 
@@ -172,8 +172,8 @@ def test_uvicorn_log_config_matches_the_shipped_file():
 
 
 def test_every_simple_mode_launch_uses_the_uvicorn_log_config():
-    # Absolute path in the entrypoint: a relative one breaks under a
-    # different WORKDIR even though the app still imports.
+    # The path in the entrypoint is absolute, because a relative path is
+    # invalid with a different WORKDIR.
     assert "--log-config /workspace/app/uvicorn_log_config.json" in (ROOT / "entrypoint.sh").read_text()
     assert "uvicorn_log_config.json" in (ROOT / "tests/e2e/stub_server.py").read_text()
     assert "log_config=str(uvicorn_log_config_path())" in (ROOT / "app/main.py").read_text()
@@ -191,9 +191,9 @@ def test_ml_subloggers_are_repointed_too():
 
 @pytest.mark.parametrize("level", [logging.DEBUG, logging.WARNING])
 def test_uvicorn_dictconfig_preserves_the_root_handler(level):
-    """Uvicorn applies its log_config after the app import (CLI path); the
-    shipped config must leave our single root handler in place and let the
-    uvicorn loggers inherit the configured level."""
+    """With the uvicorn command line, log_config is applied after the app is
+    imported. The root handler must be kept, and the level must be inherited
+    by the uvicorn loggers."""
     import logging.config
 
     logging_setup.setup_logging(level)
@@ -204,14 +204,14 @@ def test_uvicorn_dictconfig_preserves_the_root_handler(level):
 
 
 def test_whisperx_does_not_install_its_own_handler():
-    """whisperx.log_utils.get_logger() configures its own stdout handler when
-    the "whisperx" logger has none, at the first model load."""
+    """A stdout handler is added in whisperx.log_utils.get_logger() when the
+    "whisperx" logger does not have one."""
     logging_setup.setup_logging(logging.WARNING)
     assert logging.getLogger("whisperx").handlers
 
 
 def test_handlers_added_by_library_imports_are_removed():
-    """lightning/__init__.py adds a console handler and sets INFO on import."""
+    """A console handler and the INFO level are set in lightning/__init__.py."""
     logging_setup.setup_logging(logging.WARNING)
     lightning = logging.getLogger("lightning")
     lightning.addHandler(logging.StreamHandler())

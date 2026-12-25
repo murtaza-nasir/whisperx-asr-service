@@ -24,7 +24,7 @@ from typing import List, Optional
 
 import numpy as np
 
-# Explicit name: as ``python -m app.audio_io`` __name__ would be "__main__".
+# With ``python -m app.audio_io``, __name__ is "__main__".
 logger = logging.getLogger("app.audio_io")
 
 SAMPLE_RATE = 16000
@@ -315,8 +315,8 @@ def _main(argv=None) -> int:
                              "(for container start, when no request can be running)")
     parser.add_argument("--temp-dir", default=tempfile.gettempdir())
     args = parser.parse_args(argv)
-    # Standalone start (entrypoint.sh): install the shared logging setup so
-    # this line matches the service logs instead of a bare print to stdout.
+    # This is a separate process, started in entrypoint.sh, so the log format
+    # is set up here as well.
     from app.logging_setup import setup_logging
 
     setup_logging()

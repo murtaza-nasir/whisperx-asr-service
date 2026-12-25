@@ -31,12 +31,12 @@ A simple ASR API service powered by WhisperX for transcription with speaker diar
 ## Limitations
 
 - **Single-operator service**: There are no user accounts, roles or quotas per client. An [API key](#api-key) is optional.
-- **Open by default**: No API key is required, and port 9000 is published on all host interfaces. See [Security Notes](#security-notes) before use outside a trusted network.
+- **No access control by default**: No API key is required, and port 9000 is published on all host interfaces. See [Security Notes](#security-notes) before use outside a trusted network.
 - **Global limits**: The queue and admission limits apply to the service as a whole and not to each client.
-- **GPU recommended, not required**: ~5GB VRAM covers the large models. For use without a GPU, set `DEVICE=cpu`, `COMPUTE_TYPE=int8` and `BATCH_SIZE=1` or `2`, and remove the GPU reservation from the Compose file. Transcription on a CPU is slow, and only the tiny, base and small models are practical.
+- **GPU recommended, not required**: ~5GB VRAM is sufficient for the large models. For use without a GPU, set `DEVICE=cpu`, `COMPUTE_TYPE=int8` and `BATCH_SIZE=1` or `2`, and remove the GPU reservation from the Compose file. Transcription on a CPU is slow, and only the tiny, base and small models are practical.
 - **File size limits**: Large audio files (>1GB) can cause out-of-memory errors
 - **VRAM usage**: Memory consumption increases with file size and diarization
-- **Breaking changes are possible in 0.x**: Pin the version you run and read the release notes before upgrading.
+- **Breaking changes**: These are possible in 0.x releases. Pin the version you run and read the release notes before upgrading.
 
 ## How It Works
 
@@ -515,7 +515,7 @@ If the machine that runs the service has no internet at all, populate the cache 
 
 If you see errors like `Failed to resolve 'huggingface.co'`:
 1. Ensure you ran a full transcription with diarization while online
-2. Verify `HF_HUB_OFFLINE=1` is set in `.env` (or directly in the container environment in `docker-compose.yml`) and reaches the container
+2. Verify `HF_HUB_OFFLINE=1` is set in `.env` (or directly in the container environment in `docker-compose.yml`) and passed to the container
 3. Check the cache volume contains the models: `docker exec whisperx-asr-api ls -la /.cache/` (faster-whisper models) and `docker exec whisperx-asr-api ls -la /.cache/hub/` (pyannote/HuggingFace models)
 
 ## Troubleshooting
@@ -679,10 +679,9 @@ asr.lan {
 		max_size 1000MiB
 	}
 
-	# Optional CORS for one explicit browser origin. Uncomment to answer
-	# preflights at Caddy and add allowlist CORS headers to actual
-	# responses from that origin. Preflights need no API key; actual
-	# requests still do. Replace the placeholder origin with your own.
+	# Optional CORS for one browser origin. Uncomment this block and
+	# replace the origin with your own. An API key is not required for
+	# the preflight requests.
 	# @cors_preflight {
 	# 	method OPTIONS
 	# 	header Origin https://app.example.com
@@ -714,7 +713,7 @@ asr.lan {
 
 	log {
 		output file /var/log/caddy/asr-access.log
-		# Authorization is redacted by default, X-API-Key is not.
+		# X-API-Key is not redacted by default.
 		format filter {
 			wrap json
 			fields {
@@ -732,14 +731,12 @@ asr.lan {
 events {}
 
 http {
-    # Optional request rate limiting per client IP. To enable it, uncomment
-    # this line and the limit_req lines in the location below. The rate and
-    # burst values are placeholders to adjust to your deployment.
+    # Optional rate limit per client IP. Uncomment this line and the
+    # limit_req lines below, and adjust the rate and burst values.
     # limit_req_zone $binary_remote_addr zone=asr:10m rate=10r/m;
 
-    # Optional CORS allowlist. To enable it, uncomment this map and the
-    # CORS block in the location below. Replace the placeholder origin
-    # with your own.
+    # Optional CORS for one browser origin. Uncomment this map and the
+    # CORS block below, and replace the origin with your own.
     # map $http_origin $cors_allow_origin {
     #     default "";
     #     "https://app.example.com" "https://app.example.com";
@@ -758,13 +755,12 @@ http {
         access_log /var/log/nginx/asr-access.log;
 
         location / {
-            # Optional; see limit_req_zone above.
+            # Optional rate limit; see limit_req_zone above.
             # limit_req zone=asr burst=5 nodelay;
             # limit_req_status 429;
 
-            # Optional CORS. Uncomment to answer preflights at nginx and
-            # add allowlist CORS headers to actual responses. Preflights
-            # need no API key; actual requests still do.
+            # Optional CORS. An API key is not required for the preflight
+            # requests.
             # if ($request_method = 'OPTIONS') {
             #     add_header 'Access-Control-Allow-Origin' $cors_allow_origin always;
             #     add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
@@ -797,7 +793,7 @@ http {
 }
 ```
 
-The `limit_req` lines in the nginx example set an optional rate limit. In Caddy, a third-party module is required for rate limits.
+An optional rate limit can be set with the `limit_req` lines of the nginx example. In Caddy, a third-party module is required for rate limits.
 
 The commented CORS blocks are needed only when the API is called from a web page on another origin. No CORS headers are sent by the service. Replace `https://app.example.com` with your origin, and do not use `*`.
 

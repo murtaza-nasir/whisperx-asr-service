@@ -16,8 +16,8 @@ from fastapi.responses import JSONResponse, Response
 
 from app.logging_setup import route_library_loggers, setup_logging, uvicorn_log_config_path
 
-# Configure logging before importing app.pipeline: importing it installs
-# fast_alignment, which may log at import time.
+# Logging is configured before app.pipeline is imported, because messages can
+# be logged during that import.
 setup_logging()
 
 from app import auth, cancellation
