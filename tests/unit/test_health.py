@@ -1,6 +1,7 @@
 """Health evaluation: low shared memory or disk, and unresponsive stages."""
 
 import importlib
+import sys
 
 import pytest
 
@@ -14,11 +15,14 @@ def reload_health(monkeypatch):
         monkeypatch.delenv("HEALTH_STAGE_TIMEOUT_SECONDS", raising=False)
         if value is not None:
             monkeypatch.setenv("HEALTH_STAGE_TIMEOUT_SECONDS", value)
+        # Another test file may have dropped app modules from sys.modules.
+        sys.modules["app.health"] = health
         importlib.reload(health)
         return health
 
     yield _load
     monkeypatch.delenv("HEALTH_STAGE_TIMEOUT_SECONDS", raising=False)
+    sys.modules["app.health"] = health
     importlib.reload(health)
 
 
