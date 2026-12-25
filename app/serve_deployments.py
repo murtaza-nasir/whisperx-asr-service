@@ -39,6 +39,7 @@ from app.pipeline import (
     load_diarize_pipeline,
     preload_whisper_model,
     DEFAULT_MODEL,
+    DEVICE,
     HF_TOKEN,
     _env_int,
     _whisper_models,
@@ -106,7 +107,7 @@ PIPELINE_MAX_ONGOING_REQUESTS = max(1, _env_int("PIPELINE_MAX_ONGOING_REQUESTS",
 
 # The full pipeline asks Ray for one GPU per replica. On a CPU-only node
 # there is no GPU to schedule, so ask for none.
-_FULL_PIPELINE_GPUS = 0.0 if os.getenv("DEVICE", "").strip().lower() == "cpu" else 1.0
+_FULL_PIPELINE_GPUS = 0.0 if DEVICE.lower() == "cpu" else 1.0
 
 
 class _StageWorker:
