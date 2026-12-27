@@ -64,6 +64,10 @@ STAGE_ORDER = ("whisper", "align", "diarize")
 
 # Audio seconds processed per wall-clock second before anything is measured.
 INITIAL_REALTIME_FACTOR = 40.0
+INITIAL_DIARIZE_REALTIME_FACTOR = 100.0
+
+# The task without a transcription: only the diarization stage is run.
+DIARIZE_TASK = "diarize"
 
 HASH_CHUNK_BYTES = 1 << 20
 
@@ -133,11 +137,30 @@ def result_ttl_seconds() -> int:
     return max(60, _env_int("JOB_RESULT_TTL_SECONDS", audio_io.JOB_TTL_SECONDS))
 
 
-def capabilities() -> dict:
-    """Advertised in /health and / so a client can detect this surface."""
+def speakers_only(params: Optional[Dict[str, Any]]) -> bool:
+    return (params or {}).get("task") == DIARIZE_TASK
+
+
+def initial_rate(params: Optional[Dict[str, Any]]) -> float:
+    return INITIAL_DIARIZE_REALTIME_FACTOR if speakers_only(params) else INITIAL_REALTIME_FACTOR
+
+
+def used_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    """The parameters without those of the transcription when none is run, so
+    that they make no difference for the deduplication."""
+    if not speakers_only(params):
+        return params
+    return {**params, "model": None, "language": None, "initial_prompt": None,
+            "hotwords": None, "word_timestamps": False, "should_diarize": True}
+
+
+def capabilities(diarization_available: bool = False) -> dict:
+    """Advertised in /health and / so a client can detect this surface.
+    `speakers_only` means that task=diarize is accepted and can be run."""
     enabled = async_jobs_enabled()
     return {
         "api_key_required": auth.api_key_required(),
+        "speakers_only": diarization_available,
         "async_jobs": enabled,
         "jobs_api_version": JOBS_API_VERSION if enabled else None,
         "dedupe": enabled,
@@ -401,7 +424,7 @@ class Job:
         stage = self.stage
         fraction = None
         if predicted:
-            if stage in STAGE_WEIGHTS:
+            if stage in STAGE_WEIGHTS and not speakers_only(self.params):
                 done_weight = 0.0
                 for name in STAGE_ORDER:
                     if name == stage:
@@ -462,11 +485,16 @@ class JobStore:
         self._jobs: Dict[str, Job] = {}
         self._by_key: Dict[str, str] = {}
         self._rate = INITIAL_REALTIME_FACTOR
+        self._diarize_rate = INITIAL_DIARIZE_REALTIME_FACTOR
 
     # ------------------------------------------------------------------
     @property
     def rate(self) -> float:
         return self._rate
+
+    def rate_for(self, job: Job) -> float:
+        """The measured throughput for the task of this job."""
+        return self._diarize_rate if speakers_only(job.params) else self._rate
 
     def observe(self, job: Job) -> None:
         """Feed a finished job into the throughput estimate."""
@@ -475,7 +503,11 @@ class JobStore:
         elapsed = job.finished_at - job.started_at
         if elapsed <= 0:
             return
-        self._rate = 0.7 * self._rate + 0.3 * (job.audio_seconds / elapsed)
+        rate = 0.7 * self.rate_for(job) + 0.3 * (job.audio_seconds / elapsed)
+        if speakers_only(job.params):
+            self._diarize_rate = rate
+        else:
+            self._rate = rate
 
     def counts(self) -> dict:
         active = [j for j in self._jobs.values() if j.active]

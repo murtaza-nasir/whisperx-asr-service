@@ -40,6 +40,7 @@ from app.pipeline import (
     sanitize_float_values,
     resolve_model_name,
     validate_task,
+    diarization_available,
     validate_language,
     list_available_models,
     describe_model_settings,
@@ -58,7 +59,7 @@ from app.audio_io import (
     JOB_DIR, UploadTooLarge, AudioDecodeError, DECODE_ERROR_MESSAGE,
 )
 import app.jobs as jobs_mod
-from app.response_format import OUTPUT_FORMATS, format_asr_response, resolve_word_timestamps
+from app.response_format import check_output_format, format_asr_response, resolve_word_timestamps
 from app.job_runner import (
     JobManager,
     disabled_response,
@@ -270,7 +271,7 @@ class ASRIngress:
             "device": DEVICE,
             "compute_type": COMPUTE_TYPE,
             "serve_mode": "ray",
-            "capabilities": jobs_mod.capabilities(),
+            "capabilities": jobs_mod.capabilities(diarization_available()),
         }
 
     @fastapi_app.get("/health")
@@ -299,7 +300,7 @@ class ASRIngress:
                 "reasons": reasons,
                 "stages": stages,
                 "resources": resources,
-                "capabilities": jobs_mod.capabilities(),
+                "capabilities": jobs_mod.capabilities(diarization_available()),
                 "admission": {**self._admission.snapshot(),
                               "saturated": self._admission.saturated(),
                               "limits": self._admission.settings()},
@@ -555,7 +556,7 @@ class ASRIngress:
                 progress(name)
 
         if self._pipeline:
-            _stage("pipeline")
+            _stage("diarize" if jobs_mod.speakers_only(params) else "pipeline")
             result, speaker_embeddings = await self._call(
                 "pipeline", self._pipeline.run,
                 audio, model_name=model, language=language,
@@ -563,6 +564,15 @@ class ASRIngress:
                 hotwords=hotwords,
                 word_timestamps=word_timestamps,
                 should_diarize=should_diarize,
+                num_speakers=num_speakers, min_speakers=min_speakers,
+                max_speakers=max_speakers,
+                return_speaker_embeddings=return_speaker_embeddings,
+            )
+        elif jobs_mod.speakers_only(params):
+            _stage("diarize")
+            result, speaker_embeddings = await self._call(
+                "diarize", self._diarize.diarize,
+                audio, {"task": jobs_mod.DIARIZE_TASK},
                 num_speakers=num_speakers, min_speakers=min_speakers,
                 max_speakers=max_speakers,
                 return_speaker_embeddings=return_speaker_embeddings,
@@ -656,11 +666,7 @@ class ASRIngress:
                 should_diarize = True
             if return_speaker_embeddings is None:
                 return_speaker_embeddings = False
-            if output_format not in OUTPUT_FORMATS:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Unsupported output format: {output_format}",
-                )
+            check_output_format(output_format, task)
             word_timestamps = resolve_word_timestamps(word_timestamps, output_format)
 
             async with admitted_job(audio_file, self._admission, MAX_FILE_SIZE_MB) as job:

@@ -9,7 +9,7 @@ Once running, visit http://localhost:9000/docs for interactive API documentation
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `audio_file` | File | Required | Audio file to transcribe |
-| `task` | String | `transcribe` | Task type: `transcribe` or `translate` |
+| `task` | String | `transcribe` | Task type: `transcribe`, `translate` or `diarize` (see [Speaker Turns Without a Transcription](#speaker-turns-without-a-transcription)) |
 | `language` | String | Auto-detect | Language code (e.g., `en`, `es`, `fr`) |
 | `model` | String | `large-v3` | Whisper model: `tiny`, `tiny.en`, `base`, `base.en`, `small`, `small.en`, `medium`, `medium.en`, `large`, `large-v1`, `large-v2`, `large-v3`, `distil-small.en`, `distil-medium.en`, `distil-large-v2`, `distil-large-v3`, `distil-large-v3.5`, `large-v3-turbo`, `turbo` (aliases, Hugging Face ids and local directories are also accepted; see [Model Defaults and Preloading](configuration.md#model-defaults-and-preloading)) |
 | `initial_prompt` | String | None | Context or spelling guide to steer the model |
@@ -65,6 +65,40 @@ curl -X POST "http://localhost:9000/asr?language=en&output_format=text&diarize=f
   "word_segments": [...]
 }
 ```
+
+### Speaker Turns Without a Transcription
+
+With `task=diarize` on `/asr` or `/jobs`, only the speaker diarization is run, with the same model as for a transcription:
+
+```bash
+curl -X POST "http://localhost:9000/asr?task=diarize&return_speaker_embeddings=true" \
+  -F "audio_file=@meeting.mp3"
+```
+
+```json
+{
+  "task": "diarize",
+  "duration": 1834.2,
+  "turns": [
+    {"start": 0.52, "end": 6.31, "speaker": "SPEAKER_00"},
+    {"start": 5.9, "end": 9.44, "speaker": "SPEAKER_01"}
+  ],
+  "exclusive_turns": [
+    {"start": 0.52, "end": 5.9, "speaker": "SPEAKER_00"},
+    {"start": 5.9, "end": 9.44, "speaker": "SPEAKER_01"}
+  ],
+  "speaker_embeddings": {"SPEAKER_00": [...], "SPEAKER_01": [...]},
+  "diarization": {"status": "ok"}
+}
+```
+
+- `turns` can overlap when several people speak at the same time.
+- `exclusive_turns` contains one speaker at a time. These turns are used for the speakers of the words in a transcription. The field is not in the response with `DIARIZE_BACKEND=nemotron`.
+- `speaker_embeddings` is in the response only with `return_speaker_embeddings=true` and when embeddings are available. The embeddings can be compared with those of a transcription.
+
+`num_speakers`, `min_speakers` and `max_speakers` can be used. The parameters of the transcription, such as `model` and `language`, have no effect. The only output format is `json`. When the diarization fails, the request or the job fails, independent of `DIARIZE_ON_ERROR`.
+
+`capabilities.speakers_only` in `/health` is `true` when this task is available. In versions without this task, the field is missing and `task=diarize` is refused with 400.
 
 ### Asynchronous Jobs
 
@@ -192,7 +226,7 @@ Jobs are kept across a restart of the container. A finished job stays fetchable 
 `/health` and `/` report what this build offers:
 
 ```json
-{"capabilities": {"async_jobs": true, "jobs_api_version": 1, "dedupe": true,
+{"capabilities": {"speakers_only": true, "async_jobs": true, "jobs_api_version": 1, "dedupe": true,
                   "idempotency_key": true, "progress": true, "cancel": true,
                   "list_jobs": false, "job_result_ttl_seconds": 86400,
                   "max_async_jobs": 16}}

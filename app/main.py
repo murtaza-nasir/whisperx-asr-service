@@ -39,6 +39,7 @@ from app.pipeline import (
     run_pipeline,
     resolve_model_name,
     validate_task,
+    diarization_available,
     validate_language,
     preload_whisper_model,
     describe_model_settings,
@@ -61,7 +62,7 @@ from app.job_runner import (
     too_many_response,
     poll_after,
 )
-from app.response_format import OUTPUT_FORMATS, format_asr_response, resolve_word_timestamps
+from app.response_format import check_output_format, format_asr_response, resolve_word_timestamps
 from app.request_flow import (
     admitted_job,
     busy_response,
@@ -129,7 +130,7 @@ async def _execute_job(pcm_path, params, progress):
     MAX_QUEUE_SIZE is not applied to jobs; their number is limited by
     MAX_ASYNC_JOBS.
     """
-    progress("pipeline")
+    progress("diarize" if jobs_mod.speakers_only(params) else "pipeline")
     result, speaker_embeddings = await run_in_queue(
         _run_pipeline_on_file,
         pcm_path,
@@ -174,7 +175,7 @@ async def root():
         "device": DEVICE,
         "compute_type": COMPUTE_TYPE,
         "serve_mode": SERVE_MODE,
-        "capabilities": jobs_mod.capabilities(),
+        "capabilities": jobs_mod.capabilities(diarization_available()),
     }
 
 
@@ -201,7 +202,7 @@ async def transcribe_audio(
 
     Args:
         audio_file: Audio file to transcribe
-        task: transcribe or translate
+        task: transcribe, translate or diarize (speaker turns without a transcription)
         language: Language code (e.g., 'en', 'es', 'fr')
         initial_prompt: Optional prompt to guide the model
         word_timestamps: Return word-level timestamps
@@ -248,11 +249,7 @@ async def transcribe_audio(
             should_diarize = True
         if return_speaker_embeddings is None:
             return_speaker_embeddings = False
-        if output_format not in OUTPUT_FORMATS:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unsupported output format: {output_format}",
-            )
+        check_output_format(output_format, task)
         word_timestamps = resolve_word_timestamps(word_timestamps, output_format)
 
         async with admitted_job(audio_file, get_controller(), MAX_FILE_SIZE_MB) as job:
@@ -286,6 +283,12 @@ async def transcribe_audio(
         diarization, diarization_header = diarization_fields(result)
         alignment = alignment_field(result)
         headers = {"X-Diarization-Status": diarization_header} if diarization_header else None
+
+        if jobs_mod.speakers_only(result):
+            metric_status = "ok"
+            return format_asr_response(result, detected_language, output_format,
+                                       return_speaker_embeddings, speaker_embeddings,
+                                       diarization, headers=headers)
 
         # Format output based on requested format
         if output_format == "json":
@@ -409,7 +412,7 @@ async def health_check():
         "diarization_backend": DIARIZE_BACKEND,
         "reasons": reasons,
         "resources": resources,
-        "capabilities": jobs_mod.capabilities(),
+        "capabilities": jobs_mod.capabilities(diarization_available()),
         "admission": {**controller.snapshot(), "saturated": controller.saturated(),
                       "limits": controller.settings()},
         "jobs": get_jobs().store.counts(),

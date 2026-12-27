@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+**New**
+
+- **Speakers without a transcription:** with `task=diarize` on `/asr` and `/jobs`, only the speaker diarization is run. The response contains the speaker turns and, on request, the speaker embeddings. See [Speaker Turns Without a Transcription](docs/api-documentation.md#speaker-turns-without-a-transcription).
+
 ### v0.7.0 (2026-12-26)
 
 **Upgrade notes**

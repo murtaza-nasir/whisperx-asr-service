@@ -30,6 +30,7 @@ from app.alignment_preprocessing import prepare_alignment_model
 
 from app import cancellation, fast_alignment
 from app.shared_embeddings import share_embedding_passes
+from app.jobs import DIARIZE_TASK
 from app.speakers import SpeakerTurns, assign_speakers
 
 logger = logging.getLogger(__name__)
@@ -340,14 +341,22 @@ def engine_language_codes() -> Tuple[str, ...]:
         return _FALLBACK_LANGUAGE_CODES
 
 
+def diarization_available() -> bool:
+    """Whether the diarization can be run with the settings of this process."""
+    return DIARIZE_BACKEND != "pyannote" or bool(HF_TOKEN)
+
+
 def validate_task(task: Optional[str]) -> str:
     """The task to run; empty means transcribe. InvalidTaskError is raised for
     an unknown task and returned by the endpoints as HTTP 400."""
     name = (task or "").strip() or "transcribe"
-    if name not in engine_tasks():
+    accepted = sorted({*engine_tasks(), DIARIZE_TASK})
+    if name not in accepted:
         raise InvalidTaskError(
-            f"Unknown task {name!r}. Accepted: {', '.join(engine_tasks())}."
+            f"Unknown task {name!r}. Accepted: {', '.join(accepted)}."
         )
+    if name == DIARIZE_TASK and not diarization_available():
+        raise InvalidTaskError("task=diarize is not available: HF_TOKEN is not set.")
     return name
 
 
@@ -360,7 +369,7 @@ def validate_language(language: Optional[str], task: str = "transcribe") -> Opti
     is always used for translation.
     """
     code = (language or "").strip()
-    if not code:
+    if not code or task == DIARIZE_TASK:
         return None
     if ASR_BACKEND in ("qwen3", "external") and task == "transcribe":
         return code
@@ -1194,8 +1203,11 @@ def diarize(
     """
     global _diarize_last_used
 
-    if DIARIZE_BACKEND == "pyannote" and not HF_TOKEN:
+    speakers_only = result.get("task") == DIARIZE_TASK
+    if not diarization_available():
         logger.warning("Speaker diarization requested but HF_TOKEN not set")
+        if speakers_only:
+            raise DiarizationError("HF_TOKEN is not set")
         result["_diarization"] = {"status": "unavailable", "error": "HF_TOKEN is not set"}
         return result, None
 
@@ -1263,7 +1275,7 @@ def diarize(
             break
 
     logger.error(f"Speaker diarization failed: {last_error}")
-    if DIARIZE_ON_ERROR == "fail":
+    if DIARIZE_ON_ERROR == "fail" or speakers_only:
         raise DiarizationError(f"Speaker diarization failed: {last_error}") from last_error
     result["_diarization"] = {"status": "failed", "error": str(last_error)}
     return result, None
@@ -1292,13 +1304,28 @@ def usable_embeddings(embeddings):
             if np.all(np.isfinite(vector)) and np.any(vector)}
 
 
+def _turn_list(turns) -> List[dict]:
+    """(start, end, speaker) turns as dictionaries, in order of the start."""
+    if isinstance(turns, SpeakerTurns):
+        turns = zip(turns.starts, turns.ends, turns.speakers)
+    return [{"start": round(float(start), 3), "end": round(float(end), 3), "speaker": speaker}
+            for start, end, speaker in sorted(turns)]
+
+
 def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shrink=1):
+    # Without a transcript (task=diarize), the turns themselves are the result.
+    speakers_only = result.get("task") == DIARIZE_TASK
+    if speakers_only:
+        result = {"task": DIARIZE_TASK, "duration": round(len(audio) / 16000, 3)}
     speaker_embeddings = None
     diarize_model = load_diarize_pipeline()
 
     if DIARIZE_BACKEND == "nemotron":
         turns = diarize_model.diarize(audio)
-        result = assign_speakers(turns, result, DIARIZE_FILL_NEAREST)
+        if speakers_only:
+            result["turns"] = _turn_list(turns)
+        else:
+            result = assign_speakers(turns, result, DIARIZE_FILL_NEAREST)
     else:
         model = getattr(diarize_model, "model", None)
 
@@ -1318,19 +1345,33 @@ def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shri
                     speaker: output.speaker_embeddings[i].tolist()
                     for i, speaker in enumerate(output.speaker_diarization.labels())
                 }
-            result = assign_speakers(turns, result, DIARIZE_FILL_NEAREST)
+            if speakers_only:
+                result["turns"] = _turn_list(
+                    (turn.start, turn.end, speaker) for turn, _, speaker
+                    in output.speaker_diarization.itertracks(yield_label=True))
+                result["exclusive_turns"] = _turn_list(turns)
+            else:
+                result = assign_speakers(turns, result, DIARIZE_FILL_NEAREST)
         else:
             diarize_segments = diarize_model(audio, **diarize_params)
             if return_speaker_embeddings and isinstance(diarize_segments, tuple):
                 diarize_segments, speaker_embeddings = diarize_segments
-            # assign_word_speakers modifies the transcript in place; work on a copy
-            # so a failed attempt leaves the original intact for the retry.
-            result = whisperx.assign_word_speakers(
-                diarize_segments, copy.deepcopy(result), fill_nearest=DIARIZE_FILL_NEAREST
-            )
+            if speakers_only:
+                rows = (diarize_segments.to_dict("records")
+                        if hasattr(diarize_segments, "to_dict") else diarize_segments)
+                result["turns"] = _turn_list(
+                    (row["start"], row["end"], row["speaker"]) for row in rows)
+            else:
+                # assign_word_speakers modifies the transcript in place; work on a copy
+                # so a failed attempt leaves the original intact for the retry.
+                result = whisperx.assign_word_speakers(
+                    diarize_segments, copy.deepcopy(result), fill_nearest=DIARIZE_FILL_NEAREST
+                )
     speaker_embeddings = usable_embeddings(speaker_embeddings)
     if speaker_embeddings:
         logger.info(f"Received speaker embeddings for {len(speaker_embeddings)} speakers")
+    if speakers_only:
+        return result, speaker_embeddings
     # qwen3 and text-only external segments are built from silence gaps
     # or chunk spans alone, so a segment can span several speakers'
     # turns. Now that words carry speaker labels, rebuild the segments
@@ -1399,8 +1440,19 @@ def run_pipeline(
     """
     Run the full 3-stage pipeline: transcribe -> align -> diarize.
 
-    Returns (result, speaker_embeddings_or_None).
+    Returns (result, speaker_embeddings_or_None). With task="diarize", only the
+    diarization is run.
     """
+    if task == DIARIZE_TASK:
+        return diarize(
+            audio,
+            {"task": DIARIZE_TASK},
+            num_speakers=num_speakers,
+            min_speakers=min_speakers,
+            max_speakers=max_speakers,
+            return_speaker_embeddings=return_speaker_embeddings,
+        )
+
     result = transcribe(
         audio,
         model_name=model_name,

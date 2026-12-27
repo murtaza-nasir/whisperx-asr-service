@@ -415,3 +415,53 @@ def test_metrics_still_renders(server):
     r = httpx.get(server + "/metrics", timeout=10)
     assert r.status_code == 200
     assert "whisperx_" in r.text
+
+
+# ----------------------------------------------------------------------
+# Speakers without a transcription (task=diarize)
+# ----------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def no_token_server():
+    proc, url = _start(overrides=["HF_TOKEN="])
+    yield url
+    _stop(proc)
+
+
+def test_the_same_turns_are_returned_by_asr_and_by_a_job(server):
+    url, audio = server, _wav(12.0)
+    assert httpx.get(url + "/health", timeout=10).json()["capabilities"]["speakers_only"] is True
+    params = {"task": "diarize", "return_speaker_embeddings": "true"}
+    r = httpx.post(url + "/asr", params=params, timeout=60,
+                   files={"audio_file": ("a.wav", audio, "audio/wav")})
+    assert r.status_code == 200, r.text
+    assert r.headers["x-diarization-status"] == "ok"
+    body = r.json()
+    assert body["task"] == "diarize" and body["duration"] == 12.0
+    assert [t["speaker"] for t in body["turns"]] == ["SPEAKER_00", "SPEAKER_01", "SPEAKER_00"]
+    assert set(body["speaker_embeddings"]) == {"SPEAKER_00", "SPEAKER_01"}
+    assert "segments" not in body and "_diarization" not in body
+
+    submitted = submit(url, audio, params)
+    assert submitted.status_code == 202, submitted.text
+    job_id = submitted.json()["job_id"]
+    assert wait_for(url, job_id)["status"] == "done"
+    assert httpx.get(f"{url}/jobs/{job_id}/result", timeout=10).json() == body
+    r = httpx.get(f"{url}/jobs/{job_id}/result", params={"output_format": "srt"}, timeout=10)
+    assert r.status_code == 400
+
+    again = submit(url, audio, {**params, "model": "tiny", "language": "de"})
+    assert again.status_code == 200 and again.json()["job_id"] == job_id
+    transcription = submit(url, audio, {"return_speaker_embeddings": "true"})
+    assert transcription.status_code == 202
+
+
+def test_a_text_format_is_refused_for_speakers_only(server):
+    r = httpx.post(server + "/asr", params={"task": "diarize", "output_format": "text"},
+                   files={"audio_file": ("a.wav", _wav(), "audio/wav")}, timeout=60)
+    assert r.status_code == 400 and "json" in r.json()["detail"]
+
+
+def test_speakers_only_is_not_offered_without_a_token(no_token_server):
+    assert httpx.get(no_token_server + "/health", timeout=10).json()["capabilities"]["speakers_only"] is False
+    r = submit(no_token_server, params={"task": "diarize"})
+    assert r.status_code == 400 and "HF_TOKEN" in r.json()["detail"]

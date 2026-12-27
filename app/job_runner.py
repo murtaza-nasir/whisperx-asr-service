@@ -100,7 +100,7 @@ def too_many_response(exc: jobs_mod.TooManyJobs, retry_after: int) -> JSONRespon
 def poll_after(job: jobs_mod.Job) -> int:
     if job.status == jobs_mod.QUEUED:
         return POLL_QUEUED_SECONDS
-    eta = (job.progress(jobs_mod.INITIAL_REALTIME_FACTOR) or {}).get("eta_seconds")
+    eta = (job.progress(jobs_mod.initial_rate(job.params)) or {}).get("eta_seconds")
     if isinstance(eta, int) and eta > 0:
         return max(POLL_RUNNING_SECONDS, min(300, eta // 4))
     return POLL_RUNNING_SECONDS
@@ -125,7 +125,7 @@ class JobManager:
         return self._store.recover()
 
     def snapshot(self, job: jobs_mod.Job, deduplicated: bool = False) -> dict:
-        return job.snapshot(self._store.rate, deduplicated=deduplicated)
+        return job.snapshot(self._store.rate_for(job), deduplicated=deduplicated)
 
     # ------------------------------------------------------------------
     # Submit
@@ -140,6 +140,7 @@ class JobManager:
         """
         self._store.forget_expired()
         max_bytes = int(max_file_size_mb * 1024 * 1024) if max_file_size_mb else None
+        params = jobs_mod.used_params(params)
         params_hash = jobs_mod.params_key(params)
         filename = getattr(upload, "filename", None)
 

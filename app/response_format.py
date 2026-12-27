@@ -15,6 +15,8 @@ from typing import Optional
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
+from app.jobs import DIARIZE_TASK
+
 logger = logging.getLogger(__name__)
 
 OUTPUT_FORMATS = ("json", "text", "srt", "vtt", "tsv")
@@ -27,11 +29,30 @@ def resolve_word_timestamps(word_timestamps: Optional[bool], output_format: str)
     return word_timestamps
 
 
+def check_output_format(output_format: str, task: str = "transcribe") -> None:
+    """HTTP 400 for an unknown format, and for a text format without a text."""
+    if output_format not in OUTPUT_FORMATS:
+        raise HTTPException(status_code=400,
+                            detail=f"Unsupported output format: {output_format}")
+    if task == DIARIZE_TASK and output_format != "json":
+        raise HTTPException(status_code=400,
+                            detail=f"Only output_format=json is available with task={DIARIZE_TASK}.")
+
+
 def format_asr_response(result: dict, detected_language: str, output_format: str,
                         return_speaker_embeddings: bool = False,
                         speaker_embeddings=None, diarization=None,
                         headers: Optional[dict] = None, alignment=None) -> JSONResponse:
     from app.pipeline import format_timestamp, sanitize_float_values
+
+    if result.get("task") == DIARIZE_TASK:
+        check_output_format(output_format, DIARIZE_TASK)
+        response_data = dict(result)
+        if return_speaker_embeddings and speaker_embeddings:
+            response_data["speaker_embeddings"] = sanitize_float_values(speaker_embeddings)
+        if diarization:
+            response_data["diarization"] = diarization
+        return JSONResponse(content=response_data, headers=headers)
 
     segments = result.get("segments", [])
 
@@ -92,4 +113,4 @@ def format_asr_response(result: dict, detected_language: str, output_format: str
                         detail=f"Unsupported output format: {output_format}")
 
 
-__all__ = ["format_asr_response", "OUTPUT_FORMATS", "resolve_word_timestamps"]
+__all__ = ["format_asr_response", "OUTPUT_FORMATS", "check_output_format", "resolve_word_timestamps"]
