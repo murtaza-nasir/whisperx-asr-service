@@ -300,8 +300,15 @@ def transcribe(
 _PUNCT = ".,!?;:)\"'。！？，、；：”’"
 
 
+# Chinese and Japanese are written without spaces between words: punctuation,
+# hiragana and katakana, their extensions, Chinese characters, and full-width
+# forms. Korean is written with spaces.
+_NO_SPACE_RANGES = ((0x3000, 0x30FF), (0x31F0, 0x31FF), (0x3400, 0x4DBF),
+                    (0x4E00, 0x9FFF), (0xFF00, 0xFFEF))
+
+
 def _is_cjk(text: str) -> bool:
-    return any("一" <= ch <= "鿿" for ch in text)
+    return any(low <= ord(ch) <= high for ch in text for low, high in _NO_SPACE_RANGES)
 
 
 def _join_words(words: List[dict]) -> str:
