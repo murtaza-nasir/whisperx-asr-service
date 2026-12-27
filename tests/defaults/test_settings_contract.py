@@ -1,44 +1,14 @@
-"""The settings contract matrix: expected defaults and zero/invalid rules.
+"""Defaults and invalid values of every setting.
 
-Upstream already asserts declaration parity in both directions between
-code reads and `.env.example` (tests/unit/test_settings_forwarding.py).
-What remained for R15 is the other half: for every setting, the expected
-default at each layer (application code when unset, Compose when the
-host sets nothing) and the recorded semantics of a zero and of an
-invalid/non-numeric value. This file is that executable matrix.
+One row for each setting: the default in the application, the default in the
+Compose files, and the result of a zero and of an invalid value. A new
+setting needs a row here; test_matrix_covers_every_declared_setting names the
+settings without one.
 
-Expected values encode the integrated state after Batches 1-6, not
-pristine 0.6.0 where they differ:
-
-- Batch 1: Compose forwards JOB_RESULT_TTL_SECONDS empty, so it
-  defaults to (the floored) JOB_TTL_SECONDS at the application layer.
-- Batch 4: HEALTH_STAGE_TIMEOUT_SECONDS <= 0 warns and falls back to
-  5.0; queued admission bounds warn while MAX_INFLIGHT is 0; external
-  chunking warns outside chat mode; invalid ASR_BACKEND /
-  EXTERNAL_ASR_MODE / PIPELINE_STRATEGY / SERVE_MODE warn and fall back.
-- Batch 5: malformed numerics warn and fall back to the default;
-  GPU_CONCURRENCY, chunk/timeout sizes, batch sizes and replicas clamp
-  to at least 1; batch waits clamp to at least 0; GPU fractions outside
-  (0, 1] fall back to their default instead of clamping.
-- Batch 6: Compose forwards unset DEVICE/COMPUTE_TYPE/BATCH_SIZE empty
-  and the code treats empty as unset (detection: cuda/float16/16 or
-  cpu/int8/2, with an explicit DEVICE driving the other two);
-  HF_HOME prefers a host value then CACHE_DIR; PYTHONWARNINGS and
-  NLTK_DATA are host-overridable.
-
-The declared set, the template machinery and the exemptions are reused
-from tests/unit/test_settings_forwarding.py (template_settings(),
-settings_read_by_the_code(), NOT_FORWARDED, TEMPLATE_ONLY) by putting
-tests/unit on sys.path, the same trick test_documented_defaults.py
-uses for tests/e2e; there is no second scanner here. The only local
-pattern extracts environment names from the Compose files themselves.
-
-Settings probed at runtime use probe_contract_settings.py in a fresh
-interpreter, the pattern of test_documented_defaults.py. Ray-only
-settings (app.serve_deployments imports ray.serve, absent from the
-stand-ins) are recorded in the matrix and asserted at declaration
-level only, with the reason stated where they are asserted; no
-runtime coverage is faked for them.
+The application modules are probed in a fresh interpreter
+(probe_contract_settings.py). app.serve_deployments imports ray.serve, which
+the stand-in packages do not provide, so the Ray settings are compared with
+the source text.
 """
 
 import json
@@ -83,11 +53,10 @@ def _c(name, app_default, compose_default, zero, invalid, scope, note=""):
     return Contract(name, app_default, compose_default, zero, invalid, scope, note)
 
 
-# Zero/invalid vocabulary (see the module docstring for the batch that
-# sets each rule):
+# Zero/invalid vocabulary:
 #   off-at-zero      0 (or <= 0 where noted) disables the limit/check
 #   clamp-min        numeric value is clamped up to a documented floor
-#   fallback-default invalid input warns (where the batch adds a warning)
+#   fallback-default invalid input
 #                    and resolves to the default; for LOG_LEVEL the
 #                    resolver raises and setup falls back to INFO
 #   preserved        0 / the raw string is kept as-is
@@ -102,26 +71,26 @@ CONTRACT = [
     _c("HF_TOKEN", "None", "", "not-applicable", "preserved", "all",
        "empty means no token"),
     _c("DEVICE", "detection: cuda if CUDA else cpu", "", "unset-like", "preserved", "all",
-       "Batch 6: empty/whitespace is unset; any other string is kept unvalidated"),
+       "empty/whitespace is unset; any other string is kept unvalidated"),
     _c("COMPUTE_TYPE", "float16 if DEVICE=cuda else int8", "", "unset-like", "preserved", "all",
-       "Batch 6: empty follows the resolved DEVICE"),
+       "empty follows the resolved DEVICE"),
     _c("ALIGN_DEVICE", "resolved DEVICE", "", "unset-like", "preserved", "all",
        "empty -> DEVICE; value lowercased"),
     _c("BATCH_SIZE", "16 if DEVICE=cuda else 2", "", "preserved", "fallback-default", "all",
-       "Batch 6: empty follows the resolved DEVICE; 0 is kept (no clamp in pipeline)"),
+       "empty follows the resolved DEVICE; 0 is kept (no clamp in pipeline)"),
     _c("CACHE_DIR", "/.cache", "/.cache", "preserved", "preserved", "all",
        "plain os.getenv: only unset defaults, an empty string is kept"),
     _c("HF_HOME", "n/a (library)", "/.cache", "library", "library", "library",
-       "Batch 6: host HF_HOME wins, otherwise CACHE_DIR; TEMPLATE_ONLY"),
+       "always CACHE_DIR; TEMPLATE_ONLY"),
     _c("LOG_LEVEL", "INFO (20)", "INFO", "fallback-default", "fallback-default", "simple",
        "empty -> INFO; unknown name -> setup_logging falls back to INFO with a warning "
        "(resolve_level itself raises)"),
     _c("HF_HUB_OFFLINE", "n/a (library)", "", "library", "library", "library",
        "TEMPLATE_ONLY"),
     _c("PYTHONWARNINGS", "n/a (library)", "ignore::UserWarning", "library", "library", "library",
-       "Batch 6: host value wins"),
+       "fixed"),
     _c("NLTK_DATA", "n/a (library)", "/.cache/nltk_data", "library", "library", "library",
-       "Batch 6: host value wins; deliberately not tied to CACHE_DIR"),
+       "fixed; the image has its data at this path"),
     # Model selection and upload limits
     _c("PRELOAD_MODEL", "None (no preload)", "", "unset-like", "preserved", "all"),
     _c("DEFAULT_MODEL", "DEFAULT_MODEL or PRELOAD_MODEL or large-v3, canonicalised", "",
@@ -140,11 +109,11 @@ CONTRACT = [
     _c("MAX_INFLIGHT_AUDIO_SECONDS", "0", "0", "off-at-zero", "fallback-default", "all",
        "the queued bounds and wait below only take effect when this is > 0"),
     _c("MAX_QUEUED_AUDIO_SECONDS", "0", "0", "off-at-zero", "fallback-default", "all",
-       "Batch 4: warns at startup that it has no effect while MAX_INFLIGHT is 0"),
+       "warns at startup that it has no effect while MAX_INFLIGHT is 0"),
     _c("MAX_QUEUED_REQUESTS", "0", "0", "off-at-zero", "fallback-default", "all",
-       "Batch 4: warns while MAX_INFLIGHT is 0 (see MAX_QUEUED_AUDIO_SECONDS)"),
+       "warns while MAX_INFLIGHT is 0 (see MAX_QUEUED_AUDIO_SECONDS)"),
     _c("QUEUE_WAIT_TIMEOUT_SECONDS", "0", "0", "off-at-zero", "fallback-default", "all",
-       "0 = no wait deadline; Batch 4: warns while MAX_INFLIGHT is 0"),
+       "0 = no wait deadline; warns while MAX_INFLIGHT is 0"),
     _c("JOB_DIR", "tempdir/whisperx-jobs", "/tmp/whisperx-jobs", "unset-like", "preserved", "all"),
     _c("JOB_TTL_SECONDS", "86400", "86400", "clamp-min", "fallback-default", "all",
        "floor 60"),
@@ -155,7 +124,7 @@ CONTRACT = [
     _c("JOBS_LIST_ENABLED", "False", "false", "not-applicable", "flag-on-list", "all"),
     _c("JOB_RESULT_TTL_SECONDS", "dynamic: JOB_TTL_SECONDS", "", "clamp-min",
        "fallback-default", "all",
-       "Batch 1: Compose empty pass-through, so JOB_TTL_SECONDS moves both TTLs; "
+       "Compose empty pass-through, so JOB_TTL_SECONDS moves both TTLs; "
        "floor 60; invalid falls back to the (floored) JOB_TTL_SECONDS"),
     # Health and watchdog
     _c("HEALTH_MIN_SHM_FREE_PCT", "5.0", "5", "off-at-zero", "fallback-default", "all",
@@ -163,7 +132,7 @@ CONTRACT = [
     _c("HEALTH_MIN_DISK_FREE_MB", "500.0", "500", "off-at-zero", "fallback-default", "all",
        "<= 0 disables the disk reason"),
     _c("HEALTH_STAGE_TIMEOUT_SECONDS", "5.0", "5", "fallback-default", "fallback-default", "ray",
-       "Batch 4: <= 0 warns and falls back to 5.0 instead of a permanent stage 503"),
+       "<= 0 warns and falls back to 5.0 instead of a permanent stage 503"),
     _c("WATCHDOG_ENABLED", "True", "true", "not-applicable", "flag-off-list", "watchdog",
        "empty -> True; only 0/false/no/off disable; any other value stays on"),
     _c("WATCHDOG_INTERVAL_SECONDS", "30", "30", "clamp-min", "fallback-default", "watchdog",
@@ -205,7 +174,7 @@ CONTRACT = [
     _c("VAD_OFFSET", "None (WhisperX default 0.363)", "", "fallback-default", "fallback-default",
        "all", "only strictly inside (0, 1) is kept; 0 and 1 fall back with a warning"),
     _c("ASR_BACKEND", "whisper", "", "unset-like", "enum-fallback", "all",
-       "Batch 4: unknown value warns and falls back to whisper; "
+       "unknown value warns and falls back to whisper; "
        "whisper/qwen3/external are lowercased"),
     _c("RESEGMENT_BY_SPEAKER", "False", "", "not-applicable", "flag-on-list", "all",
        "always on for the qwen3 backend regardless of this flag"),
@@ -215,34 +184,34 @@ CONTRACT = [
     _c("QWEN3_ALIGNER_MODEL", "Qwen/Qwen3-ForcedAligner-0.6B-hf", "", "unset-like", "preserved",
        "qwen3-only", "empty -> default via _env_or_default"),
     _c("QWEN3_CHUNK_SECONDS", "90", "90", "clamp-min", "fallback-default", "qwen3-only",
-       "Batch 5: < 1 warns and clamps to 1; non-numeric warns and falls back to 90"),
+       "< 1 warns and clamps to 1; non-numeric warns and falls back to 90"),
     _c("QWEN3_DEFAULT_CONTEXT", "''", "", "unset-like", "preserved", "qwen3-only"),
     # External ASR backend
     _c("EXTERNAL_ASR_BASE_URL", "''", "", "not-applicable", "preserved", "external-only"),
     _c("EXTERNAL_ASR_API_KEY", "''", "", "not-applicable", "preserved", "external-only"),
     _c("EXTERNAL_ASR_MODEL", "''", "", "not-applicable", "preserved", "external-only"),
     _c("EXTERNAL_ASR_MODE", "transcriptions", "", "unset-like", "enum-fallback", "external-only",
-       "Batch 4: unknown mode warns and falls back to transcriptions; value lowercased"),
+       "unknown mode warns and falls back to transcriptions; value lowercased"),
     _c("EXTERNAL_ASR_CHUNK_SECONDS", "300", "300", "clamp-min", "fallback-default",
        "external-only",
-       "Batch 5: < 1 warns and clamps to 1; non-numeric falls back to 300. "
-       "Batch 4: a non-300 value warns outside chat mode (chunking is chat-only)"),
+       "< 1 warns and clamps to 1; non-numeric falls back to 300. "
+       "a non-300 value warns outside chat mode (chunking is chat-only)"),
     _c("EXTERNAL_ASR_TIMEOUT_SECONDS", "600", "600", "clamp-min", "fallback-default",
-       "external-only", "Batch 5: < 1 warns and clamps to 1; non-numeric falls back to 600"),
+       "external-only", "< 1 warns and clamps to 1; non-numeric falls back to 600"),
     _c("EXTERNAL_ASR_ALIGNER", "auto", "", "unset-like", "preserved", "external-only",
        "lowercased; only 'qwen' forces the Qwen aligner downstream"),
     # Serve mode and the simple-mode queue
     _c("SERVE_MODE", "simple", "simple", "not-applicable", "enum-fallback", "entrypoint",
-       "entrypoint.sh: 'ray' -> Ray, anything else -> simple; Batch 4 warns on a "
+       "entrypoint.sh: 'ray' -> Ray, anything else -> simple, with a warning for a "
        "set value that is neither simple nor ray. app.main keeps the raw value"),
     _c("GPU_CONCURRENCY", "1", "1", "clamp-min", "fallback-default", "simple",
-       "Batch 5: < 1 warns and clamps to 1"),
-    _c("MAX_QUEUE_SIZE", "32", "32", "preserved", "fallback-default", "simple",
-       "reported in /queue-metrics only; this contract asserts no enforcement"),
+       "< 1 warns and clamps to 1"),
+    _c("MAX_QUEUE_SIZE", "32", "32", "off-at-zero", "fallback-default", "simple",
+       "<= 0 = no limit on waiting requests; asynchronous jobs do not count"),
     # Ray mode (declaration-level only in the tests below: the stand-ins
     # provide no ray.serve, so app.serve_deployments cannot be imported)
     _c("PIPELINE_STRATEGY", "replicate", "replicate", "unset-like", "enum-fallback", "ray-only",
-       "Batch 4: empty/unknown warns and normalizes to replicate; declaration-level"),
+       "empty/unknown warns and normalizes to replicate; declaration-level"),
     _c("RAY_DASHBOARD_HOST", "127.0.0.1 (entrypoint)", "127.0.0.1", "unset-like", "preserved",
        "entrypoint-ray", "entrypoint.sh ${RAY_DASHBOARD_HOST:-127.0.0.1}; declaration-level"),
     _c("RAY_DASHBOARD_PORT", "n/a (Compose port mapping)", None, "not-applicable", "preserved",
@@ -250,39 +219,39 @@ CONTRACT = [
        "host-side published port, default 8265 in the ports mapping; "
        "not a container environment entry; TEMPLATE_ONLY"),
     _c("WHISPER_BATCH_SIZE", "4", "4", "clamp-min", "fallback-default", "ray-split",
-       "Batch 5: declaration-level"),
+       "declaration-level"),
     _c("ALIGN_BATCH_SIZE", "8", "8", "clamp-min", "fallback-default", "ray-split",
-       "Batch 5: declaration-level"),
+       "declaration-level"),
     _c("DIARIZE_BATCH_SIZE", "2", "2", "clamp-min", "fallback-default", "ray-split",
-       "Batch 5: declaration-level"),
+       "declaration-level"),
     _c("BATCH_WAIT_TIMEOUT", "0.0", "0", "preserved", "fallback-default", "ray",
-       "0 = run at once (the intended zero); Batch 5: negatives clamp to 0, "
+       "0 = run at once (the intended zero); negatives clamp to 0, "
        "non-numeric falls back to 0.0; declaration-level"),
     _c("DIARIZE_BATCH_WAIT_TIMEOUT", "BATCH_WAIT_TIMEOUT", "", "preserved", "fallback-default",
-       "ray", "Batch 5: unset/empty/non-numeric -> BATCH_WAIT_TIMEOUT; an explicit 0 "
+       "ray", "unset/empty/non-numeric -> BATCH_WAIT_TIMEOUT; an explicit 0 "
        "is kept; declaration-level"),
     _c("WHISPER_GPU_FRACTION", "0.5", "0.5", "fallback-default", "fallback-default", "ray-split",
-       "Batch 5: outside (0, 1] warns and falls back to the default, not clamped; "
+       "outside (0, 1] warns and falls back to the default, not clamped; "
        "declaration-level"),
     _c("ALIGN_GPU_FRACTION", "0.3", "0.3", "fallback-default", "fallback-default", "ray-split",
-       "Batch 5: outside (0, 1] falls back to 0.3; declaration-level"),
+       "outside (0, 1] falls back to 0.3; declaration-level"),
     _c("DIARIZE_GPU_FRACTION", "0.2", "0.2", "fallback-default", "fallback-default", "ray-split",
-       "Batch 5: outside (0, 1] falls back to 0.2; declaration-level"),
+       "outside (0, 1] falls back to 0.2; declaration-level"),
     _c("STAGE_MAX_ONGOING_REQUESTS", "2", "2", "clamp-min", "fallback-default", "ray-split",
        "pre-existing max(1, ...) clamp; declaration-level"),
     _c("PIPELINE_MAX_ONGOING_REQUESTS", "5", "5", "clamp-min", "fallback-default",
        "ray-replicate", "pre-existing max(1, ...) clamp; declaration-level"),
     _c("NUM_GPU_REPLICAS", "1", "1", "clamp-min", "fallback-default", "ray",
-       "Batch 5: parsed once in serve_deployments; ray_settings._replicas agrees; "
+       "parsed once in serve_deployments; ray_settings._replicas agrees; "
        "declaration-level for the deployment constants"),
     _c("WHISPER_NUM_REPLICAS", "NUM_GPU_REPLICAS", "", "clamp-min", "fallback-default",
-       "ray-split", "Batch 5: unset/empty/invalid -> NUM_GPU_REPLICAS; declaration-level "
+       "ray-split", "unset/empty/invalid -> NUM_GPU_REPLICAS; declaration-level "
        "for serve_deployments, probed via ray_settings._replicas"),
     _c("ALIGN_NUM_REPLICAS", "NUM_GPU_REPLICAS", "", "clamp-min", "fallback-default",
-       "ray-split", "Batch 5: falls back to NUM_GPU_REPLICAS; declaration-level/probed "
+       "ray-split", "falls back to NUM_GPU_REPLICAS; declaration-level/probed "
        "as WHISPER_NUM_REPLICAS"),
     _c("DIARIZE_NUM_REPLICAS", "NUM_GPU_REPLICAS", "", "clamp-min", "fallback-default",
-       "ray-split", "Batch 5: falls back to NUM_GPU_REPLICAS; declaration-level/probed "
+       "ray-split", "falls back to NUM_GPU_REPLICAS; declaration-level/probed "
        "as WHISPER_NUM_REPLICAS"),
     _c("RAY_OBJECT_STORE_MEMORY", "4000000000 (entrypoint)", "4000000000", "preserved",
        "unvalidated-ray", "entrypoint-ray",
@@ -325,7 +294,7 @@ def _compose(compose_file, tmp_path, name, text):
 
 
 def _probe_contract(overrides):
-    """probe_contract_settings.py in a fresh interpreter, Batch 5 pattern."""
+    """probe_contract_settings.py in a fresh interpreter."""
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR")
            if k in os.environ}
     env.update(overrides)
@@ -354,7 +323,7 @@ def test_matrix_covers_every_declared_setting():
     missing = sorted(declared - set(BY_NAME) - exempt)
     assert not missing, (
         f"declared settings with no contract entry: {missing}; "
-        "add a matrix row or an exemption with its reason upstream")
+        "add a matrix row or an exemption with its reason")
     stale = sorted(set(BY_NAME) - declared - exempt)
     assert not stale, f"matrix rows for settings nothing declares: {stale}"
 
@@ -384,7 +353,7 @@ def test_compose_defaults_match_the_matrix(compose_file, tmp_path):
                 f"the matrix records {entry.compose_default!r}")
 
 
-# The load-bearing zero/invalid rules, spot-checked against the matrix
+# The most important zero/invalid rules, compared against the matrix
 # rows themselves; the probe tests below prove the runtime half.
 KEY_ZERO = {
     "GPU_CONCURRENCY": "clamp-min",
@@ -450,11 +419,9 @@ def test_key_zero_and_invalid_semantics_are_recorded():
 
 @pytest.mark.parametrize("compose_file", COMPOSE_FILES)
 def test_compose_host_interactions_behind_the_matrix(compose_file, tmp_path):
-    """The host-side half of Batches 1 and 6 that a single default per
-    variable cannot express: the TTL pass-through, HF_HOME following
-    CACHE_DIR only when the host leaves it unset, and the two
-    host-overridable library variables."""
-    # Batch 1: only JOB_TTL_SECONDS set -> the result TTL stays empty in
+    """Compose values that depend on another setting, and the values that are
+    not taken from the host."""
+    # Only JOB_TTL_SECONDS set -> the result TTL stays empty in
     # the container, so the application default follows JOB_TTL_SECONDS.
     container = _compose(compose_file, tmp_path, "ttl.env",
                          "JOB_TTL_SECONDS=172800\n")
@@ -464,20 +431,15 @@ def test_compose_host_interactions_behind_the_matrix(compose_file, tmp_path):
                          "JOB_TTL_SECONDS=172800\nJOB_RESULT_TTL_SECONDS=7200\n")
     assert container["JOB_RESULT_TTL_SECONDS"] == "7200"
 
-    # Batch 6: HF_HOME prefers the host, then CACHE_DIR.
-    container = _compose(compose_file, tmp_path, "cache.env",
-                         "CACHE_DIR=/custom-cache\n")
-    assert container["HF_HOME"] == "/custom-cache"
-    assert container["NLTK_DATA"] == "/.cache/nltk_data"
-    assert container["PYTHONWARNINGS"] == "ignore::UserWarning"
+    # The cache paths and the warning filter are not taken from the host.
     container = _compose(
         compose_file, tmp_path, "host.env",
         "HF_HOME=/host-hf\nCACHE_DIR=/custom-cache\n"
         "PYTHONWARNINGS=error::UserWarning\nNLTK_DATA=/host-nltk\n"
         "DEVICE=cpu\nCOMPUTE_TYPE=int8\nBATCH_SIZE=2\n")
-    assert container["HF_HOME"] == "/host-hf"
-    assert container["PYTHONWARNINGS"] == "error::UserWarning"
-    assert container["NLTK_DATA"] == "/host-nltk"
+    assert container["HF_HOME"] == "/custom-cache"
+    assert container["PYTHONWARNINGS"] == "ignore::UserWarning"
+    assert container["NLTK_DATA"] == "/.cache/nltk_data"
     assert container["DEVICE"] == "cpu"
     assert container["COMPUTE_TYPE"] == "int8"
     assert container["BATCH_SIZE"] == "2"
@@ -643,7 +605,7 @@ def test_non_numeric_values_fall_back_to_the_matrix_defaults():
 
 
 def test_empty_device_settings_resolve_by_detection():
-    """Batch 6 post-fix semantics: Compose forwards '' for unset device
+    """Compose forwards '' for unset device
     settings; '' and whitespace follow detection (cpu on the stand-ins),
     and an explicit DEVICE drives COMPUTE_TYPE and BATCH_SIZE."""
     report, _ = _probe_contract({
@@ -666,7 +628,7 @@ def test_empty_device_settings_resolve_by_detection():
 
 
 def test_job_result_ttl_follows_job_ttl_unless_set():
-    """Batch 1 at the application layer: an empty JOB_RESULT_TTL_SECONDS
+    """In the application, an empty JOB_RESULT_TTL_SECONDS
     (the Compose pass-through) defaults to JOB_TTL_SECONDS."""
     report, _ = _probe_contract({
         "JOB_TTL_SECONDS": "172800", "JOB_RESULT_TTL_SECONDS": ""})
@@ -696,7 +658,7 @@ def test_enum_fallbacks_warn_and_valid_values_pass_through():
     assert report["pipeline"]["vad_onset"] is None
     assert report["external"]["aligner"] == "qwen"
     # app.main keeps the raw value; entrypoint.sh owns the simple-mode
-    # fallback and its Batch 4 warning (asserted at declaration level).
+    # fallback and its warning (asserted at declaration level).
     assert report["main"]["serve_mode"] == "bogus"
     assert "ASR_BACKEND" in stderr, stderr
     assert "EXTERNAL_ASR_MODE" in stderr, stderr
@@ -783,13 +745,13 @@ def test_ray_settings_replica_fallbacks():
 def test_ray_only_settings_match_their_declaration_level_rows():
     """app.serve_deployments imports ray.serve, which the stand-in
     packages do not provide, so these constants cannot be probed in a
-    subprocess (the reason Batch 5 records). Assert the source-level
+    subprocess. Assert the source-level
     declarations the matrix rows state, no more."""
     with open(os.path.join(REPO_ROOT, "app", "serve_deployments.py"),
               encoding="utf-8") as handle:
         source = handle.read()
 
-    # Batch 5 tolerant helpers: clamps and fallbacks per the matrix.
+    # Clamps and fallbacks per the matrix.
     assert '_env_int_at_least("WHISPER_BATCH_SIZE", 4, 1)' in source
     assert '_env_int_at_least("ALIGN_BATCH_SIZE", 8, 1)' in source
     assert '_env_int_at_least("DIARIZE_BATCH_SIZE", 2, 1)' in source
@@ -812,11 +774,11 @@ def test_ray_only_settings_match_their_declaration_level_rows():
     assert 'max(1, _env_int("STAGE_MAX_ONGOING_REQUESTS", 2))' in source
     assert 'max(1, _env_int("PIPELINE_MAX_ONGOING_REQUESTS", 5))' in source
 
-    # Batch 4 strategy validation (empty -> replicate, unknown -> replicate).
+    # Strategy validation (empty -> replicate, unknown -> replicate).
     assert 'PIPELINE_STRATEGY = os.getenv("PIPELINE_STRATEGY") or "replicate"' in source
     assert 'if PIPELINE_STRATEGY not in ("split", "replicate"):' in source
 
-    # Batch 6 second half: the resolved pipeline DEVICE, not a raw
+    # The resolved pipeline DEVICE, not a raw
     # getenv, decides the full-pipeline GPU request.
     assert "    DEVICE,\n" in source
     assert '_FULL_PIPELINE_GPUS = 0.0 if DEVICE.lower() == "cpu" else 1.0' in source
@@ -824,7 +786,7 @@ def test_ray_only_settings_match_their_declaration_level_rows():
 
 def test_entrypoint_defaults_match_their_matrix_rows():
     """entrypoint.sh runs no unit-testable import; assert the shell
-    declarations the matrix rows state (Ray defaults and the Batch 4
+    declarations the matrix rows state (Ray defaults and the
     SERVE_MODE warning that falls back to simple mode)."""
     with open(os.path.join(REPO_ROOT, "entrypoint.sh"),
               encoding="utf-8") as handle:

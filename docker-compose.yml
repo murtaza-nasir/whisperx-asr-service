@@ -41,7 +41,7 @@ services:
 
     environment:
       # Suppress pyannote's torchcodec UserWarning in all processes (including Ray workers)
-      - PYTHONWARNINGS=${PYTHONWARNINGS:-ignore::UserWarning}
+      - PYTHONWARNINGS=ignore::UserWarning
       # Log level (for the ML libraries, never below INFO)
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # All values loaded from .env file
@@ -51,9 +51,9 @@ services:
       - BATCH_SIZE=${BATCH_SIZE:-}
       - HF_TOKEN=${HF_TOKEN}
       - CACHE_DIR=${CACHE_DIR:-/.cache}
-      - HF_HOME=${HF_HOME:-${CACHE_DIR:-/.cache}}
+      - HF_HOME=${CACHE_DIR:-/.cache}
       - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-}
-      - NLTK_DATA=${NLTK_DATA:-/.cache/nltk_data}
+      - NLTK_DATA=/.cache/nltk_data
       - PRELOAD_MODEL=${PRELOAD_MODEL:-}
       - DEFAULT_MODEL=${DEFAULT_MODEL:-}
       - OPENAI_WHISPER1_MODEL=${OPENAI_WHISPER1_MODEL:-}

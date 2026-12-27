@@ -95,36 +95,13 @@ def test_unset_device_settings_arrive_empty_and_set_ones_pass_through(compose_fi
 
 
 @pytest.mark.parametrize("compose_file", COMPOSE_FILES)
-def test_hf_home_prefers_a_host_value_then_cache_dir(compose_file, tmp_path):
-    env = _resolved(compose_file, tmp_path, "unset.env", "HF_TOKEN=x\n")
-    assert env["HF_HOME"] == "/.cache"
-
-    env = _resolved(compose_file, tmp_path, "cache.env", "CACHE_DIR=/custom-cache\n")
-    assert env["CACHE_DIR"] == "/custom-cache"
-    assert env["HF_HOME"] == "/custom-cache"
-
+def test_the_cache_paths_are_not_taken_from_the_host(compose_file, tmp_path):
+    """HF_HOME is set in the shell of many hosts. In the container, that path
+    is outside the cache volume, and the models would be downloaded again."""
     env = _resolved(compose_file, tmp_path, "host.env",
-                    "HF_HOME=/host-hf\nCACHE_DIR=/custom-cache\n")
-    assert env["HF_HOME"] == "/host-hf"
-
-    env = _resolved(compose_file, tmp_path, "empty.env",
-                    "HF_HOME=\nCACHE_DIR=/custom-cache\n")
+                    "HF_HOME=/host-hf\nNLTK_DATA=/host-nltk\nCACHE_DIR=/custom-cache\n")
     assert env["HF_HOME"] == "/custom-cache"
-
-
-@pytest.mark.parametrize("compose_file", COMPOSE_FILES)
-def test_pythonwarnings_and_nltk_data_can_be_set_by_the_host(compose_file, tmp_path):
-    env = _resolved(compose_file, tmp_path, "unset.env",
-                    "HF_TOKEN=x\nCACHE_DIR=/custom-cache\n")
-    assert env["PYTHONWARNINGS"] == "ignore::UserWarning"
-    # NLTK_DATA is not tied to CACHE_DIR: the image pre-downloads its data
-    # to this path, so a custom CACHE_DIR must not move it.
     assert env["NLTK_DATA"] == "/.cache/nltk_data"
-
-    env = _resolved(compose_file, tmp_path, "host.env",
-                    "PYTHONWARNINGS=error::UserWarning\nNLTK_DATA=/host-nltk\n")
-    assert env["PYTHONWARNINGS"] == "error::UserWarning"
-    assert env["NLTK_DATA"] == "/host-nltk"
 
 
 def test_service_env_file_is_loaded_and_environment_wins(tmp_path):
