@@ -62,8 +62,10 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-DEVICE = os.getenv("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
-COMPUTE_TYPE = os.getenv("COMPUTE_TYPE", "float16" if DEVICE == "cuda" else "int8")
+# Compose forwards unset DEVICE/COMPUTE_TYPE as empty strings; _env_or_none
+# treats those as unset, so the device-aware defaults below apply.
+DEVICE = _env_or_none("DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
+COMPUTE_TYPE = _env_or_none("COMPUTE_TYPE") or ("float16" if DEVICE == "cuda" else "int8")
 BATCH_SIZE = _env_int("BATCH_SIZE", 16 if DEVICE == "cuda" else 2)
 # Device for the Wav2Vec2 alignment stage. Defaults to DEVICE; set
 # ALIGN_DEVICE=cpu to keep alignment off the GPU and reduce VRAM at the cost
