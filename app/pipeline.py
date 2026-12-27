@@ -342,7 +342,7 @@ def engine_language_codes() -> Tuple[str, ...]:
 
 
 def diarization_available() -> bool:
-    """Whether the diarization can be run with the settings of this process."""
+    """False when HF_TOKEN is required and not set."""
     return DIARIZE_BACKEND != "pyannote" or bool(HF_TOKEN)
 
 
@@ -1047,9 +1047,9 @@ def _transcribe_in_batches(whisper_model, audio, options: Dict[str, Any]) -> dic
             # end. After a failure it would be used for the next file as well.
             if getattr(whisper_model, "preset_language", None) is None:
                 whisper_model.tokenizer = None
-            # After an out-of-memory error in CTranslate2, the next call fails
-            # with this error, and the one after it works. The memory may have
-            # run out in an earlier request, so one retry is always made.
+            # This error is raised in CTranslate2 by the first call after an
+            # out-of-memory error, also when that was in an earlier request.
+            # The same call succeeds the second time.
             if "cudaErrorInvalidDevice" in str(e) and not retried:
                 retried = True
                 clear_gpu_memory()
@@ -1323,7 +1323,7 @@ def _turn_list(turns) -> List[dict]:
 
 
 def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shrink=1):
-    # Without a transcript (task=diarize), the turns themselves are the result.
+    # With task=diarize, there is no transcript, and the turns are returned.
     speakers_only = result.get("task") == DIARIZE_TASK
     if speakers_only:
         result = {"task": DIARIZE_TASK, "duration": round(len(audio) / 16000, 3)}

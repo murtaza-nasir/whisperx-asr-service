@@ -146,8 +146,8 @@ def initial_rate(params: Optional[Dict[str, Any]]) -> float:
 
 
 def used_params(params: Dict[str, Any]) -> Dict[str, Any]:
-    """The parameters without those of the transcription when none is run, so
-    that they make no difference for the deduplication."""
+    """The parameters for the deduplication. With task=diarize, those of the
+    transcription are left out."""
     if not speakers_only(params):
         return params
     return {**params, "model": None, "language": None, "initial_prompt": None,
@@ -156,7 +156,7 @@ def used_params(params: Dict[str, Any]) -> Dict[str, Any]:
 
 def capabilities(diarization_available: bool = False) -> dict:
     """Advertised in /health and / so a client can detect this surface.
-    `speakers_only` means that task=diarize is accepted and can be run."""
+    `speakers_only` is true when task=diarize is available."""
     enabled = async_jobs_enabled()
     return {
         "api_key_required": auth.api_key_required(),

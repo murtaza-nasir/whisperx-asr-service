@@ -93,10 +93,10 @@ curl -X POST "http://localhost:9000/asr?task=diarize&return_speaker_embeddings=t
 ```
 
 - `turns` can overlap when several people speak at the same time.
-- `exclusive_turns` contains one speaker at a time. These turns are used for the speakers of the words in a transcription. The field is not in the response with `DIARIZE_BACKEND=nemotron`.
-- `speaker_embeddings` is in the response only with `return_speaker_embeddings=true` and when embeddings are available. The embeddings can be compared with those of a transcription.
+- `exclusive_turns` contains one speaker at a time. In a transcription, the speakers of the words are taken from these turns. The field is not available with `DIARIZE_BACKEND=nemotron`.
+- `speaker_embeddings` is included with `return_speaker_embeddings=true`, for the speakers with enough speech. The embeddings can be compared with those of a transcription.
 
-`num_speakers`, `min_speakers` and `max_speakers` can be used. The parameters of the transcription, such as `model` and `language`, have no effect. The only output format is `json`. When the diarization fails, the request or the job fails, independent of `DIARIZE_ON_ERROR`.
+`num_speakers`, `min_speakers` and `max_speakers` can be used. The parameters of the transcription, such as `model` and `language`, are ignored. The only output format is `json`. After a failed diarization, the request ends with a 500 error, or the job with the status `error`, also with `DIARIZE_ON_ERROR=flag`.
 
 `capabilities.speakers_only` in `/health` is `true` when this task is available. In versions without this task, the field is missing and `task=diarize` is refused with 400.
 

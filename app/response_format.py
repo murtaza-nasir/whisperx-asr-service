@@ -30,7 +30,8 @@ def resolve_word_timestamps(word_timestamps: Optional[bool], output_format: str)
 
 
 def check_output_format(output_format: str, task: str = "transcribe") -> None:
-    """HTTP 400 for an unknown format, and for a text format without a text."""
+    """HTTP 400 for an unknown format, and for formats other than json with
+    task=diarize."""
     if output_format not in OUTPUT_FORMATS:
         raise HTTPException(status_code=400,
                             detail=f"Unsupported output format: {output_format}")

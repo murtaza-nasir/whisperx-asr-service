@@ -1,6 +1,6 @@
 # Changelog
 
-### Unreleased
+### v0.7.1 (2026-12-27)
 
 **New**
 
@@ -8,8 +8,8 @@
 
 **Fixes**
 
-- **Full GPU memory:** when the GPU memory was full during a transcription, the retry with a smaller batch failed with `cudaErrorInvalidDevice`, and the request was answered with 500. The transcription is now retried until the batch is small enough.
-- **Japanese text:** with `RESEGMENT_BY_SPEAKER=true`, there were spaces between hiragana and katakana characters. The text is now without these spaces.
+- **Full GPU memory:** when the GPU memory was full during a transcription, the request ended with a 500 error and the message `cudaErrorInvalidDevice`. The transcription is now retried with smaller batches.
+- **Japanese text:** with `RESEGMENT_BY_SPEAKER=true`, there were spaces between hiragana and katakana characters. These spaces are now removed.
 
 ### v0.7.0 (2026-12-26)
 
