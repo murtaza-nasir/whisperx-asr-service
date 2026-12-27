@@ -177,6 +177,21 @@ def test_the_batch_wait_defaults_to_zero_everywhere():
         assert not stale, f"{doc} still documents 0.1 as the default"
 
 
+def test_pipeline_strategy_warns_and_falls_back_to_replicate():
+    """An unknown PIPELINE_STRATEGY falls back to replicate with a warning.
+
+    Only "split" selects the split deployments in app/serve_app.py, so any
+    other value already ran the replicate deployment; it is now normalized
+    to replicate so the bind and the reported value agree. Read from the
+    source because app/serve_deployments.py imports ray, which the stand-in
+    packages do not provide (see the batch-wait test above).
+    """
+    source = (ROOT / "app/serve_deployments.py").read_text()
+    assert 'if PIPELINE_STRATEGY not in ("split", "replicate"):' in source
+    assert "is not split or replicate; " in source
+    assert 'PIPELINE_STRATEGY = "replicate"' in source
+
+
 def test_the_stages_run_one_request_at_a_time():
     """With a single worker thread per replica, a batch wait brings no gain and
     more replicas are the only way to raise concurrency. If this changes, the

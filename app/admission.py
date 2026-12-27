@@ -103,13 +103,24 @@ class AdmissionController:
 
     @classmethod
     def from_env(cls) -> "AdmissionController":
-        return cls(
+        controller = cls(
             max_audio_seconds=_env_float("MAX_AUDIO_SECONDS", 0),
             max_inflight_audio_seconds=_env_float("MAX_INFLIGHT_AUDIO_SECONDS", 0),
             max_queued_audio_seconds=_env_float("MAX_QUEUED_AUDIO_SECONDS", 0),
             max_queued_requests=int(_env_float("MAX_QUEUED_REQUESTS", 0)),
             queue_wait_timeout_seconds=_env_float("QUEUE_WAIT_TIMEOUT_SECONDS", 0),
         )
+        if not controller.max_inflight and (
+            controller.max_queued_seconds
+            or controller.max_queued_requests
+            or controller.wait_timeout
+        ):
+            logger.warning(
+                "MAX_QUEUED_AUDIO_SECONDS, MAX_QUEUED_REQUESTS and "
+                "QUEUE_WAIT_TIMEOUT_SECONDS have no effect while "
+                "MAX_INFLIGHT_AUDIO_SECONDS is 0"
+            )
+        return controller
 
     # ------------------------------------------------------------------
     # State

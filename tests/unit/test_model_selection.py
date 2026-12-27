@@ -171,6 +171,22 @@ def test_preload(fresh, monkeypatch):
     assert calls == ["large-v3"]  # same cache key a request uses
 
 
+@pytest.mark.parametrize("backend", ["whisper", "qwen3", "external"])
+def test_recognised_asr_backends_do_not_warn(fresh, caplog, backend):
+    caplog.set_level("WARNING")
+    p = fresh(ASR_BACKEND=backend)
+    assert p.ASR_BACKEND == backend
+    assert "ASR_BACKEND" not in caplog.text
+
+
+def test_an_unknown_asr_backend_warns_and_falls_back_to_whisper(fresh, caplog):
+    caplog.set_level("WARNING")
+    p = fresh(ASR_BACKEND="bogus")
+    assert p.ASR_BACKEND == "whisper"
+    assert "ASR_BACKEND='bogus'" in caplog.text
+    assert "using whisper" in caplog.text
+
+
 @pytest.mark.parametrize("backend", ["qwen3", "external"])
 def test_preload_is_skipped_on_backends_without_whisper(fresh, monkeypatch, backend):
     p = fresh(PRELOAD_MODEL="large-v3", ASR_BACKEND=backend)

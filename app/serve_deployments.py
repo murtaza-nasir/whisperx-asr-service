@@ -96,7 +96,13 @@ WHISPER_NUM_REPLICAS = int(os.getenv("WHISPER_NUM_REPLICAS") or _DEFAULT_REPLICA
 ALIGN_NUM_REPLICAS = int(os.getenv("ALIGN_NUM_REPLICAS") or _DEFAULT_REPLICAS)
 DIARIZE_NUM_REPLICAS = int(os.getenv("DIARIZE_NUM_REPLICAS") or _DEFAULT_REPLICAS)
 
-PIPELINE_STRATEGY = os.getenv("PIPELINE_STRATEGY", "replicate")
+PIPELINE_STRATEGY = os.getenv("PIPELINE_STRATEGY") or "replicate"
+if PIPELINE_STRATEGY not in ("split", "replicate"):
+    logger.warning(
+        f"PIPELINE_STRATEGY={PIPELINE_STRATEGY!r} is not split or replicate; "
+        "using replicate"
+    )
+    PIPELINE_STRATEGY = "replicate"
 
 # Requests a stage replica accepts at once. Each replica runs one item at a
 # time; the second slot keeps the next request ready. Requests beyond this
