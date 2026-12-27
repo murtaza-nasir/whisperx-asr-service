@@ -864,9 +864,12 @@ python tests/stress_test.py --endpoint openai
 
 # Without diarization
 python tests/stress_test.py --no-diarize
+
+# Custom audio directory (default: testfiles/)
+python tests/stress_test.py --files-dir /path/to/audio
 ```
 
-Place `.mp3` files in the `testfiles/` directory (gitignored). The report shows per-request latency, throughput in requests/minute, and the speedup from concurrent execution. See `tests/README.md` for full details.
+Place `.mp3` files in the `testfiles/` directory (gitignored), or point `--files-dir` at another directory containing `.mp3` files. The default remains `testfiles/`. The report shows per-request latency, throughput in requests/minute, and the speedup from concurrent execution. See `tests/README.md` for full details.
 
 ## License
 

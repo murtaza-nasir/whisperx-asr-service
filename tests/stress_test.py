@@ -2,7 +2,7 @@
 """
 Stress test for the WhisperX ASR service.
 
-Sends concurrent requests using audio files from the 'test files/' directory
+Sends concurrent requests using audio files from the 'testfiles/' directory
 and reports throughput, latency, and error rates.
 
 Usage:
@@ -20,6 +20,9 @@ Usage:
 
     # Custom base URL
     python tests/stress_test.py --url http://remote-host:9000
+
+    # Custom audio directory (default: testfiles/ at the project root)
+    python tests/stress_test.py --files-dir /path/to/audio
 """
 
 import argparse
@@ -247,10 +250,11 @@ def run_stress_test(
     rounds: int,
     model: str,
     diarize: bool,
+    files_dir: Path = TEST_FILES_DIR,
 ) -> TestReport:
-    audio_files = sorted(TEST_FILES_DIR.glob("*.mp3"))
+    audio_files = sorted(files_dir.glob("*.mp3"))
     if not audio_files:
-        print(f"No .mp3 files found in {TEST_FILES_DIR}")
+        print(f"No .mp3 files found in {files_dir}")
         sys.exit(1)
 
     # Build the work queue: each round sends all files
@@ -418,7 +422,14 @@ def main():
                         help="Model name (default: large-v3 for /asr, whisper-1 for openai)")
     parser.add_argument("--no-diarize", action="store_true",
                         help="Disable diarization (only for /asr endpoint)")
+    parser.add_argument("--files-dir", type=Path, default=TEST_FILES_DIR,
+                        help="Directory containing .mp3 files (default: %(default)s)")
     args = parser.parse_args()
+
+    files_dir = args.files_dir.expanduser().resolve()
+    if not files_dir.is_dir():
+        print(f"--files-dir path is not a directory: {files_dir}")
+        sys.exit(1)
 
     if args.model is None:
         args.model = "large-v3" if args.endpoint == "asr" else "whisper-1"
@@ -440,6 +451,7 @@ def main():
         rounds=args.rounds,
         model=args.model,
         diarize=not args.no_diarize,
+        files_dir=files_dir,
     )
 
     print_report(report)

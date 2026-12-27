@@ -7,7 +7,7 @@
 ### Prerequisites
 
 - Service running at `http://localhost:9000` (or specify `--url`)
-- Audio files (`.mp3`) in the `testfiles/` directory at the project root
+- Audio files (`.mp3`) in the `testfiles/` directory at the project root, or in another directory passed with `--files-dir`
 - Python `requests` library installed
 
 ### Usage
@@ -30,6 +30,9 @@ python tests/stress_test.py --no-diarize
 
 # Against a remote host
 python tests/stress_test.py --url http://gpu-server:9000
+
+# Custom audio directory (default: testfiles/ at the project root)
+python tests/stress_test.py --files-dir /path/to/audio
 ```
 
 ### Options
@@ -42,6 +45,7 @@ python tests/stress_test.py --url http://gpu-server:9000
 | `--rounds` | `1` | Number of times to send all files |
 | `--model` | `large-v3` / `whisper-1` | Model name (auto-selected per endpoint) |
 | `--no-diarize` | off | Skip speaker diarization (`/asr` only) |
+| `--files-dir` | `testfiles/` at the project root | Directory containing `.mp3` files |
 
 ### Output
 
