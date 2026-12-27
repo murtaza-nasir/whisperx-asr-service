@@ -58,7 +58,7 @@ def classify_error(exc: BaseException) -> str:
         return "file_too_large"
     if "AudioDecodeError" in names:
         return "decode_failed"
-    if "AdmissionRejected" in names:
+    if "AdmissionRejected" in names or "QueueFull" in names:
         return "unavailable"
     if names & set(_OOM_NAMES) or "out of memory" in str(exc).lower():
         return "out_of_memory"

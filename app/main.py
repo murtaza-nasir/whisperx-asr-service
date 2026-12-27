@@ -45,7 +45,7 @@ from app.pipeline import (
     DiarizationError,
     _whisper_models as loaded_models,
 )
-from app.queue import run_in_queue, get_queue_metrics
+from app.queue import QueueFull, run_in_queue, get_queue_metrics
 from app import metrics as prom_metrics
 import app.health as health_mod
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
@@ -125,11 +125,13 @@ async def _execute_job(pcm_path, params, progress):
     """Stage runner for one asynchronous job in simple mode.
 
     Simple mode runs the whole pipeline in one call, so there is one stage.
+    Jobs are exempt from MAX_QUEUE_SIZE: MAX_ASYNC_JOBS already bounds them.
     """
     progress("pipeline")
     result, speaker_embeddings = await run_in_queue(
         _run_pipeline_on_file,
         pcm_path,
+        enforce_limit=False,
         model_name=params.get("model"),
         language=params.get("language"),
         task=params.get("task") or "transcribe",
@@ -372,6 +374,9 @@ async def transcribe_audio(
         metric_status = "http_400"
         logger.warning(f"Audio decode failed: {e}")
         raise HTTPException(status_code=400, detail=DECODE_ERROR_MESSAGE)
+    except QueueFull as e:
+        metric_status = "http_503"
+        return busy_response(e)
     except DiarizationError as e:
         logger.error(f"Transcription error: {e}")
         raise HTTPException(status_code=500, detail=str(e))

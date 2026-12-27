@@ -44,7 +44,7 @@ from app.pipeline import (
     align as pipeline_align,
     _whisper_models as loaded_models,
 )
-from app.queue import run_in_queue
+from app.queue import QueueFull, run_in_queue
 from app import metrics as prom_metrics
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
 from app.audio_io import (
@@ -382,6 +382,8 @@ async def process_audio(
             param="file",
             code="decode_failed",
         )
+    except QueueFull as e:
+        return busy_response(e, openai=True)
 
     except Exception as e:
         logger.error(f"OpenAI-compat error: {str(e)}", exc_info=True)

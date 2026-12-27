@@ -197,6 +197,50 @@ def test_openai_endpoint_overload_is_a_503(app_for):
     asyncio.run(scenario())
 
 
+def test_queue_full_is_a_503_not_a_500_on_both_sync_endpoints(app_for, monkeypatch):
+    """When the simple-mode queue is full, run_in_queue raises QueueFull and
+    both synchronous endpoints answer 503 with Retry-After (never 500), and
+    the admission rejection counter is not incremented."""
+    app, _, _ = app_for()
+    # Imported after app_for(): it drops and reimports the app modules, so
+    # QueueFull must be the class object the fresh modules were built with.
+    from app.queue import QueueFull
+
+    import app.main as main
+    import app.openai_compat as oc
+
+    snapshot = {"requests_queued": 32, "requests_in_flight": 1,
+                "requests_rejected": 1, "gpu_concurrency": 1, "max_queue_size": 32}
+
+    async def queue_full(*args, **kwargs):
+        raise QueueFull(snapshot=snapshot)
+
+    monkeypatch.setattr(main, "run_in_queue", queue_full)
+    monkeypatch.setattr(oc, "run_in_queue", queue_full)
+
+    async def scenario():
+        async with _client(app) as c:
+            r = await _post_asr(c)
+            assert r.status_code == 503, r.text
+            assert r.headers["Retry-After"] == "30"
+            body = r.json()
+            assert body["error"] == "busy" and body["reason"] == "queue_full"
+            assert body["retry_after"] == 30 and body["queue"] == snapshot
+
+            r = await c.post("/v1/audio/transcriptions", data={"model": "whisper-1"},
+                             files={"file": ("a.wav", _wav(1.0), "audio/wav")})
+            assert r.status_code == 503, r.text
+            assert r.headers["Retry-After"] == "30"
+            body = r.json()
+            assert body["error"]["code"] == "server_busy"
+            assert body["retry_after"] == 30 and body["queue"] == snapshot
+
+            health = (await c.get("/health")).json()
+            assert health["admission"]["admission_rejections_total"] == 0
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("output", ["json", "text", "srt"])
 def test_a_failed_diarization_is_reported(app_for, output):
     app, _, _ = app_for(result_extra={"_diarization": {"status": "failed", "error": "CUDA out of memory"}})
