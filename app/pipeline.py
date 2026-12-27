@@ -65,6 +65,8 @@ def _env_int(name: str, default: int) -> int:
 # Compose forwards unset DEVICE/COMPUTE_TYPE as empty strings; _env_or_none
 # treats those as unset, so the device-aware defaults below apply.
 DEVICE = _env_or_none("DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
+if DEVICE == "cpu" and _env_or_none("DEVICE") is None:
+    logger.warning("No GPU is available and DEVICE is not set; using the CPU")
 COMPUTE_TYPE = _env_or_none("COMPUTE_TYPE") or ("float16" if DEVICE == "cuda" else "int8")
 BATCH_SIZE = _env_int("BATCH_SIZE", 16 if DEVICE == "cuda" else 2)
 # Device for the Wav2Vec2 alignment stage. Defaults to DEVICE; set
@@ -1137,6 +1139,15 @@ def _smaller_batches(model, shrink: int):
             setattr(model, name, size)
 
 
+def usable_embeddings(embeddings):
+    """Leave out the embeddings of speakers without enough speech for one.
+    pyannote returns NaN or only zeros for them."""
+    if not embeddings:
+        return embeddings
+    return {speaker: vector for speaker, vector in embeddings.items()
+            if np.all(np.isfinite(vector)) and np.any(vector)}
+
+
 def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shrink=1):
     speaker_embeddings = None
     diarize_model = load_diarize_pipeline()
@@ -1168,6 +1179,7 @@ def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shri
         result = whisperx.assign_word_speakers(
             diarize_segments, copy.deepcopy(result), fill_nearest=DIARIZE_FILL_NEAREST
         )
+    speaker_embeddings = usable_embeddings(speaker_embeddings)
     if speaker_embeddings:
         logger.info(f"Received speaker embeddings for {len(speaker_embeddings)} speakers")
     # qwen3 and text-only external segments are built from silence gaps
