@@ -11,6 +11,7 @@ from test_model_selection import fresh  # noqa: F401  (fixture)
 
 AUDIO = np.zeros(16000, np.float32)
 OOM = RuntimeError("CUDA failed with error out of memory")
+AFTER_OOM = RuntimeError("parallel_for failed: cudaErrorInvalidDevice: invalid device ordinal")
 
 
 def result(language="de"):
@@ -114,3 +115,18 @@ def test_the_alignment_status_is_in_the_response(fresh, module):
     body = json.loads(format_asr_response(failed, "de", "json", alignment=alignment_field(failed)).body)
     assert body["alignment"] == {"status": "failed", "error": "x"}
     assert "_alignment" not in failed
+
+
+def test_the_error_after_out_of_memory_is_retried_with_the_same_size(fresh):
+    p, model = fresh(), Whisper(OOM, AFTER_OOM, OOM, AFTER_OOM)
+    sizes, transcribe = [], model.transcribe
+    model.transcribe = lambda audio, **kw: sizes.append(kw["batch_size"]) or transcribe(audio, **kw)
+    assert p._transcribe_in_batches(model, AUDIO, {"batch_size": 16})["language"] == "de"
+    assert sizes == [16, 8, 8, 4, 4]
+
+
+def test_the_error_is_also_retried_when_an_earlier_request_ran_out_of_memory(fresh):
+    p = fresh()
+    assert p._transcribe_in_batches(Whisper(AFTER_OOM), AUDIO, {"batch_size": 2})["language"] == "de"
+    with pytest.raises(RuntimeError, match="cudaErrorInvalidDevice"):
+        p._transcribe_in_batches(Whisper(AFTER_OOM, AFTER_OOM), AUDIO, {"batch_size": 16})

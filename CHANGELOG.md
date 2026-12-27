@@ -6,6 +6,10 @@
 
 - **Speakers without a transcription:** with `task=diarize` on `/asr` and `/jobs`, only the speaker diarization is run. The response contains the speaker turns and, on request, the speaker embeddings. See [Speaker Turns Without a Transcription](docs/api-documentation.md#speaker-turns-without-a-transcription).
 
+**Fixes**
+
+- **Full GPU memory:** when the GPU memory was full during a transcription, the retry with a smaller batch failed with `cudaErrorInvalidDevice`, and the request was answered with 500. The transcription is now retried until the batch is small enough.
+
 ### v0.7.0 (2026-12-26)
 
 **Upgrade notes**

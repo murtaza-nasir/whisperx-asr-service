@@ -1038,6 +1038,7 @@ def _timed(stage: str, audio: np.ndarray):
 def _transcribe_in_batches(whisper_model, audio, options: Dict[str, Any]) -> dict:
     """Transcribe, with smaller batches when the GPU runs out of memory."""
     size = options["batch_size"]
+    retried = False
     while True:
         try:
             return whisper_model.transcribe(audio, **{**options, "batch_size": size})
@@ -1046,9 +1047,18 @@ def _transcribe_in_batches(whisper_model, audio, options: Dict[str, Any]) -> dic
             # end. After a failure it would be used for the next file as well.
             if getattr(whisper_model, "preset_language", None) is None:
                 whisper_model.tokenizer = None
+            # After an out-of-memory error in CTranslate2, the next call fails
+            # with this error, and the one after it works. The memory may have
+            # run out in an earlier request, so one retry is always made.
+            if "cudaErrorInvalidDevice" in str(e) and not retried:
+                retried = True
+                clear_gpu_memory()
+                logger.warning(f"Transcription failed; retrying with batch size {size}: {e}")
+                continue
             if not _is_out_of_memory(e) or size <= 2:
                 raise
             size = max(2, size // 2)
+            retried = False
             clear_gpu_memory()
             logger.warning(f"Transcription ran out of memory; retrying with batch size {size}: {e}")
 
