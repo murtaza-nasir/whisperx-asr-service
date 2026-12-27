@@ -9,6 +9,9 @@
 
 - **Malformed numeric settings no longer stop the service at startup:** a non-numeric value for `GPU_CONCURRENCY`, `QWEN3_CHUNK_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS` or `EXTERNAL_ASR_TIMEOUT_SECONDS`, or for a Ray Serve batch size, batch wait timeout, replica count or GPU fraction, now logs a warning naming the setting and falls back to its default. Values that are too small are clamped instead (`GPU_CONCURRENCY`, the chunk and timeout settings, the batch sizes and the replica counts to at least 1, and the batch wait timeouts to at least 0), and GPU fractions outside (0, 1] fall back to their default (0.5, 0.3 and 0.2). This stops a malformed Ray value from crashing the import with a cryptic error. The trade-off is that a typo now degrades to the default with a warning instead of failing fast, consistent with simple mode, which already behaved this way. Valid values behave exactly as before.
 - On `POST /asr`, `word_timestamps` now defaults to `false` for `output_format=text` (and for the deprecated `output=text`), so a plain text request skips word alignment unless `word_timestamps=true` is sent. The default remains `true` for `json`, `srt`, `vtt` and `tsv`, and an explicit `word_timestamps=false` still turns it off there.
+**Fixes**
+
+- **Diarization with no training embeddings:** pyannote.audio is pinned to 4.0.7 in both Dockerfiles, and a temporary build-time patch gives that case a finite zero centroid instead of the mean of an empty array, which produced warnings and a centroid of NaN values. The patch and the pin are removed together once upstream ships its own guard for the empty case. A single embedding keeps the existing mean, and the hard and soft cluster assignments are unchanged.
 
 ### v0.6.0 (2026-12-24)
 

@@ -16,11 +16,13 @@
 #   (~10 GB of stale torch copies in the previous layering).
 ARG TORCH_VERSION=2.7.1
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu126
+ARG PYANNOTE_VERSION=4.0.7
 
 FROM ubuntu:22.04
 
 ARG TORCH_VERSION
 ARG TORCH_INDEX_URL
+ARG PYANNOTE_VERSION
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -37,6 +39,10 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Temporary local guard for empty embeddings in the diarization
+# clustering; remove it with the patch once upstream ships its own guard.
+COPY patches /workspace/patches
+
 # Single layer: torch pin -> WhisperX (silently upgrades torch) -> pyannote
 # -> torch re-pin -> transformers -> API deps -> security floors for
 # transitive dependencies. Intermediate states never materialize as image
@@ -50,7 +56,8 @@ RUN python3 -m pip install --no-cache-dir --upgrade pip && \
     pip3 install --no-cache-dir git+https://github.com/sealambda/whisperX.git@feat/pyannote-audio-4 && \
     sed -i 's/use_token=/token=/g' \
         /usr/local/lib/python3.10/dist-packages/whisperx/diarize.py && \
-    pip3 install --no-cache-dir --upgrade pyannote.audio && \
+    pip3 install --no-cache-dir pyannote.audio==${PYANNOTE_VERSION} && \
+    python3 patches/patch_pyannote_vbx.py && \
     pip3 install --no-cache-dir \
         torch==${TORCH_VERSION} \
         torchaudio==${TORCH_VERSION} \
