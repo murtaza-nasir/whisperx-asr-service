@@ -513,7 +513,7 @@ always rebuilt at speaker-change boundaries on this backend (see
 
 Setting `ASR_BACKEND=external` outsources only the transcription stage to
 an OpenAI-compatible API; diarization, speaker embeddings, and voice
-profiles keep running locally, and so does alignment unless
+profiles keep running locally, and also the alignment, unless
 `EXTERNAL_ASR_ALIGNER=provider` is set (see below). Be aware that your
 audio is uploaded to the configured provider, which is why this is
 strictly opt-in.
@@ -525,7 +525,7 @@ EXTERNAL_ASR_API_KEY=sk-...
 EXTERNAL_ASR_MODEL=whisper-1
 # default; or "chat" for audio-input
 # EXTERNAL_ASR_MODE=transcriptions
-# auto (default), qwen, or provider: see "How word timestamps are produced"
+# auto (default), qwen or provider
 # EXTERNAL_ASR_ALIGNER=provider
                                      # chat models (OpenRouter, vLLM)
 # Chat mode only (EXTERNAL_ASR_MODE=chat): audio is sent to the provider in
@@ -545,44 +545,22 @@ first use (~1.2 GB) and adds about 1 GB of VRAM. `task=translate` falls
 back to the whisper backend, and the requested Whisper model name is
 ignored.
 
-The contrast in the provider response (excerpts; the exact shape varies by
-provider, with words top-level or nested in segments):
-
-```text
-EXTERNAL_ASR_ALIGNER=auto (default)
-{"segments": [{"start": 0.0, "end": 4.2, "text": "Goedemorgen, dit is een test"}]}
-
-EXTERNAL_ASR_ALIGNER=provider
-{"segments": [...], "words": [{"word": "Goedemorgen,", "start": 0.1, "end": 0.6}, {"word": "dit", "start": 0.7, "end": 0.9}]}
-```
-
-With `auto`, word timestamps are produced afterwards by local alignment. With
-`provider`, the returned words are used as they arrive and local alignment is
-skipped.
-
 Set `EXTERNAL_ASR_ALIGNER=qwen` to force the Qwen forced aligner even for
 timestamped responses; it is language-agnostic across its supported set
 and handles code-switched audio, unlike the per-language Wav2Vec2 models.
 The reverse is not configurable: Wav2Vec2 requires segment timestamps, so
 text-only responses always use the Qwen aligner.
 
-Set `EXTERNAL_ASR_ALIGNER=provider` to use the word timestamps returned by
-the configured provider itself ("provider" means the endpoint in
-`EXTERNAL_ASR_BASE_URL`) and skip local alignment entirely. This is
-opt-in, applies to transcriptions mode only, and only requests word
-timestamps when the caller needs them: word timestamps or diarization on
-`/asr`, or `timestamp_granularities[]=word` on `/v1`. The request asks for
-both segment and word granularities, retrying with word only when a
-provider refuses the segment granularity. Returned words are validated
-strictly (finite, ordered, within the audio); when they are missing or
-unusable, a warning is logged and the `auto` behaviour above applies, so
-the transcript is never lost. Provider segments are preserved as
-returned; when a provider returns only words, segments are built from
-them by grouping on silence gaps and sentence boundaries, and are rebuilt
-at speaker changes after diarization. With
-`RESEGMENT_BY_SPEAKER=true`, provider segments are likewise rebuilt at
-speaker changes instead of being preserved. Their precision and time
-resolution are the provider's, not the local aligners'. Responses that
-used provider words report `"alignment": {"status": "ok", "source":
-"provider"}` on `/asr`. With any other `EXTERNAL_ASR_ALIGNER` value, or
-unset, behavior is exactly as before.
+With `EXTERNAL_ASR_ALIGNER=provider`, the word timestamps of the provider are
+used, and no local alignment is run. This is useful for languages without a
+suitable local aligner. It applies to `EXTERNAL_ASR_MODE=transcriptions` only.
+
+- The word timestamps are requested with `timestamp_granularities[]` when they
+  are required: with `word_timestamps` or diarization on `/asr`, or with
+  `timestamp_granularities[]=word` on `/v1`.
+- When they are missing, invalid or incomplete, a warning is written to the log,
+  and the words are aligned locally as with `auto`.
+- The segments of the provider are kept. When there are none, segments are built
+  from the words and divided at speaker changes. With
+  `RESEGMENT_BY_SPEAKER=true`, all segments are divided at speaker changes.
+- In the `/asr` response, `alignment` is `{"status": "ok", "source": "provider"}`.

@@ -17,7 +17,9 @@ No ML imports.
 
 import asyncio
 import logging
+import math
 import os
+import time
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 from fastapi.responses import JSONResponse
@@ -31,8 +33,11 @@ from app.audio_io import AudioJob
 logger = logging.getLogger(__name__)
 
 # How long a client should wait before polling again, by job state.
+# These are the longest waits for a job without an estimate of the remaining
+# time; the shortest wait applies to short recordings.
 POLL_QUEUED_SECONDS = 10
 POLL_RUNNING_SECONDS = 15
+POLL_MINIMUM_SECONDS = 2
 
 # Errors that mean "not now" rather than "not ever".
 _UNAVAILABLE_NAMES = (
@@ -98,12 +103,20 @@ def too_many_response(exc: jobs_mod.TooManyJobs, retry_after: int) -> JSONRespon
 
 
 def poll_after(job: jobs_mod.Job) -> int:
-    if job.status == jobs_mod.QUEUED:
-        return POLL_QUEUED_SECONDS
-    eta = (job.progress(jobs_mod.initial_rate(job.params)) or {}).get("eta_seconds")
-    if isinstance(eta, int) and eta > 0:
-        return max(POLL_RUNNING_SECONDS, min(300, eta // 4))
-    return POLL_RUNNING_SECONDS
+    """Seconds until the next poll: the expected duration of the job, longer
+    when it is overdue, and a part of the remaining time for a long job."""
+    queued = job.status == jobs_mod.QUEUED
+    longest = POLL_QUEUED_SECONDS if queued else POLL_RUNNING_SECONDS
+    if not job.audio_seconds:
+        return longest
+    rate = jobs_mod.initial_rate(job.params)
+    waited = time.time() - ((job.started_at if not queued else None) or job.created_at)
+    wait = math.ceil(max(job.audio_seconds / rate, waited / 4))
+    wait = min(longest, max(POLL_MINIMUM_SECONDS, wait))
+    if queued:
+        return wait
+    eta = (job.progress(rate) or {}).get("eta_seconds") or 0
+    return max(wait, min(300, eta // 4))
 
 
 class JobManager:

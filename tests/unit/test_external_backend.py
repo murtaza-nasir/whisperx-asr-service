@@ -242,7 +242,7 @@ def test_provider_words_without_segments_build_segments(fresh_external, monkeypa
     [{"word": "far", "start": 0.0, "end": 99.0}],                       # beyond the audio
     [{"word": "x", "start": "soon", "end": 1.0}],                       # non-numeric start
     [{"word": "ok", "start": 0.0, "end": 0.5},
-     {"word": "bad", "start": 0.6, "end": 0.4}],                        # one bad word poisons all
+     {"word": "bad", "start": 0.6, "end": 0.4}],                        # one invalid word
 ])
 def test_invalid_provider_words_fall_back_to_local_alignment(
         fresh_external, monkeypatch, caplog, bad_words):
@@ -254,7 +254,7 @@ def test_invalid_provider_words_fall_back_to_local_alignment(
     assert "_provider_words" not in result
     assert "words" not in result["segments"][0]
     assert result["segments"][0]["text"] == "hello world"
-    assert "falling back to local alignment" in caplog.text
+    assert "using local alignment" in caplog.text
 
 
 def test_missing_provider_words_keep_the_text_only_fallback(fresh_external, monkeypatch):
@@ -308,3 +308,63 @@ def test_chat_mode_ignores_the_word_timestamp_signal(fresh_external, monkeypatch
     assert "timestamp_granularities" not in str(calls[0]["json"])
     assert result["_qwen_align"] is True
     assert "_provider_words" not in result
+
+
+TEXT = "Hello, Anna. That's a well-known idea, isn't it?"
+BARE = ["hello", "Anna", "That's", "a", "well", "known", "idea", "isn't", "it"]
+WRITTEN = ["Hello,", "Anna.", "That's", "a", "well-known", "idea,", "isn't", "it?"]
+
+
+def timed(words):
+    return [{"word": w, "start": i * 0.2, "end": i * 0.2 + 0.1} for i, w in enumerate(words)]
+
+
+def provider_answer(fresh_external, monkeypatch, **payload):
+    backend = load_backend(fresh_external)
+    install_fake_post(monkeypatch, backend, [FakeResponse({"language": "en", **payload})])
+    return backend.transcribe(AUDIO_4S, need_word_timestamps=True)
+
+
+def test_the_punctuation_of_the_text_is_kept(fresh_external, monkeypatch):
+    result = provider_answer(fresh_external, monkeypatch, text=TEXT, words=timed(BARE))
+    assert [w["word"] for w in result["word_segments"]] == WRITTEN
+    assert " ".join(s["text"] for s in result["segments"]) == TEXT
+    known = result["word_segments"][4]
+    assert (known["start"], known["end"]) == (pytest.approx(0.8), pytest.approx(1.1))
+
+
+def test_the_words_are_assigned_to_the_segments_of_their_text(fresh_external, monkeypatch):
+    segments = [{"start": 0.0, "end": 0.3, "text": " Hello, Anna."},
+                {"start": 0.3, "end": 4.0, "text": " That's a well-known idea, isn't it?"}]
+    result = provider_answer(fresh_external, monkeypatch, segments=segments, words=timed(BARE))
+    assert [[w["word"] for w in s["words"]] for s in result["segments"]] == [WRITTEN[:2], WRITTEN[2:]]
+    from app.qwen3_backend import resegment_by_speaker
+    assert " ".join(s["text"] for s in resegment_by_speaker(result)["segments"]) == TEXT
+
+
+@pytest.mark.parametrize("words", [BARE[:3], BARE[1:], BARE + ["more"], BARE[:4] + ["other"] + BARE[5:]])
+def test_words_that_are_not_those_of_the_text_are_not_used(fresh_external, monkeypatch, caplog, words):
+    result = provider_answer(fresh_external, monkeypatch, text=TEXT, words=timed(words))
+    assert "_provider_words" not in result
+    assert result["segments"][0]["text"] == TEXT
+    assert "incomplete" in caplog.text
+
+
+@pytest.mark.parametrize("text, words, written", [
+    ('He said, "yes" - 100%.', ["He", "said", "yes", "100"], ["He", "said,", '"yes" -', "100%."]),
+    ("你好，世界。", list("你好世界"), ["你", "好，", "世", "界。"]),
+    ("안녕하세요, 여러분!", ["안녕하세요", "여러분"], ["안녕하세요,", "여러분!"]),
+    ("Straße é", ["STRASSE", "e\u0301"], ["Straße", "é"]),
+    ("Hi there.", [" Hi", " there", "."], ["Hi", "there."]),
+])
+def test_words_in_other_notations(fresh_external, monkeypatch, text, words, written):
+    result = provider_answer(fresh_external, monkeypatch, text=text, words=timed(words))
+    assert [w["word"] for w in result["word_segments"]] == written
+
+
+def test_a_refused_request_for_word_timestamps_is_logged(fresh_external, monkeypatch, caplog):
+    backend = load_backend(fresh_external)
+    install_fake_post(monkeypatch, backend, [
+        FakeResponse({}, 400, "unknown granularity"), FakeResponse(SEGMENTS_PAYLOAD)])
+    backend.transcribe(AUDIO_2S, need_word_timestamps=True)
+    assert "HTTP 400: unknown granularity" in caplog.text

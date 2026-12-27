@@ -66,7 +66,7 @@ curl -X POST "http://localhost:9000/asr?language=en&output_format=text&diarize=f
 }
 ```
 
-When alignment runs, the JSON response may also include an `alignment` object. Local alignment reports `{"status": "ok"}`; when the word timestamps returned by the configured external provider were used instead (`EXTERNAL_ASR_ALIGNER=provider` on the external backend), it reports `{"status": "ok", "source": "provider"}`. A failed alignment reports `{"status": "failed", ...}` or `{"status": "unavailable", ...}` with an `error` message, and the transcript is still returned without word timestamps. The field is absent when no alignment ran.
+After a word alignment, the JSON response also contains `alignment`. Its `status` is `ok`, or `failed` or `unavailable` with an `error`; the transcript is then returned without word timestamps. `"source": "provider"` is added when the word timestamps are those of an external provider (see [External ASR Backend](configuration.md#external-asr-backend-experimental)).
 
 ### Speaker Turns Without a Transcription
 
@@ -163,7 +163,7 @@ Status is one of:
 
 `progress.stage` is the stage the job was last sent to (`whisper`, `align`, `diarize`, or `pipeline` with the replicate strategy). A stage replica works on one file at a time, so while it is busy with another file, the job waits there and still reports that stage; with several jobs at once, more than one of them can report the same stage. For a job that is alone in the pipeline, it is the stage now working on it. `progress.fraction` is an estimate from the stage weights and the measured throughput, which is why `fraction_estimated` is reported beside it. It reads `1.0` with `fraction_estimated` false once the job is done.
 
-`poll_after_seconds` is a suggested wait, and the same number is sent as `Retry-After` while a job is unfinished.
+`poll_after_seconds` is a suggested wait, based on the length of the audio, and the same number is sent as `Retry-After` while a job is unfinished.
 
 **Fetch the result**
 

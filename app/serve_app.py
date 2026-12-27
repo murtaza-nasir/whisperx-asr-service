@@ -596,7 +596,6 @@ class ASRIngress:
             )
             if word_timestamps or (should_diarize and internally_aligned):
                 if result.get("_provider_words") and not result.get("_qwen_align"):
-                    # Already aligned by the provider; no align-stage RPC.
                     result["_alignment"] = {"status": "ok", "source": "provider"}
                 else:
                     _stage("align")

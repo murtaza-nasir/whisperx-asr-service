@@ -424,6 +424,24 @@ def test_poll_after_is_shorter_while_queued(store):
     assert queued <= poll_after(job)
 
 
+@pytest.mark.parametrize("task, seconds, queued, running", [
+    ("diarize", 95, 2, 2),
+    ("transcribe", 95, 3, 3),
+    ("transcribe", 3600, 10, 22),
+    ("transcribe", None, 10, 15),
+])
+def test_poll_after_depends_on_the_length_of_the_audio(store, monkeypatch, task, seconds, queued, running):
+    now = [1000.0]
+    monkeypatch.setattr(jobs_mod.time, "time", lambda: now[0])
+    job = make_job(store)
+    job.params, job.audio_seconds, job.created_at = {"task": task}, seconds, now[0]
+    assert poll_after(job) == queued
+    job.start()
+    assert poll_after(job) == running
+    now[0] += 3600    # overdue
+    assert poll_after(job) == 15
+
+
 # ----------------------------------------------------------------------
 # Error classification
 # ----------------------------------------------------------------------

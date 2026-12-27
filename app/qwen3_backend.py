@@ -203,8 +203,7 @@ def transcribe(
     """Transcribe audio in chunks. Returns a whisperx-shaped result dict
     with one segment per chunk (word timestamps come from align()).
 
-    `need_word_timestamps` is accepted for a uniform backend signature and
-    ignored here: word timestamps are this backend's align() stage job."""
+    `need_word_timestamps` is only used in the external backend."""
     processor, model = _load_asr()
 
     system_parts = []

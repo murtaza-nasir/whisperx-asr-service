@@ -2,9 +2,8 @@
 
 Outsources the transcription stage to an OpenAI-compatible API while
 diarization and speaker embeddings keep running locally. Alignment also
-runs locally by default; the exception is EXTERNAL_ASR_ALIGNER=provider,
-where validated word timestamps returned by the provider itself are used
-as-is and local alignment is skipped.
+runs locally by default. With EXTERNAL_ASR_ALIGNER=provider, the word
+timestamps of the provider are used instead.
 Two provider shapes are supported, selected by EXTERNAL_ASR_MODE:
 
 - "transcriptions" (default): POST {base}/audio/transcriptions
@@ -21,11 +20,13 @@ Note: audio is uploaded to the configured provider. This backend is
 opt-in and off unless ASR_BACKEND=external is set.
 """
 import base64
+import bisect
 import io
 import logging
 import math
 import os
 import time
+import unicodedata
 import wave
 from typing import List, Optional, Tuple
 
@@ -84,10 +85,8 @@ if TIMEOUT_SECONDS < 1:
 # language-agnostic across its supported set and handles code-switched
 # audio; the reverse (Wav2Vec2 for text-only responses) is not possible
 # because Wav2Vec2 needs segment timestamps as anchors.
-# "provider" uses the word timestamps returned by the configured provider
-# itself, skipping local alignment. It only applies to transcriptions
-# mode, and only when the response carries usable word timestamps;
-# anything else falls back to the "auto" behaviour above.
+# With "provider", the word timestamps of the provider are used, without a
+# local alignment. In chat mode, or when they cannot be used, "auto" applies.
 ALIGNER = _env("EXTERNAL_ASR_ALIGNER", "auto").lower()
 if ALIGNER not in ("auto", "qwen", "provider"):
     logger.warning(
@@ -170,10 +169,10 @@ def transcribe(
     """Transcribe via the configured external API. Returns a whisperx-shaped
     result dict; sets _qwen_align when the provider gave no timestamps.
 
-    With EXTERNAL_ASR_ALIGNER=provider and need_word_timestamps set, word
-    timestamps are requested from the provider and, when usable, returned
-    with _provider_words set so local alignment is skipped. Chat mode
-    never carries word timestamps and ignores the flag."""
+    With EXTERNAL_ASR_ALIGNER=provider and need_word_timestamps, the word
+    timestamps of the provider are requested. When they are used,
+    _provider_words is set, and no local alignment is run. In chat mode, there
+    are no word timestamps."""
     _require_config()
     if MODE == "chat":
         return _transcribe_chat(audio, language, context)
@@ -183,7 +182,7 @@ def transcribe(
 
 
 def _provider_word(raw) -> Optional[dict]:
-    """Normalize one provider word object, or None when it is not usable."""
+    """One word of the provider in the format of whisperx, or None when invalid."""
     if not isinstance(raw, dict):
         return None
     text = raw.get("word") or raw.get("text")
@@ -204,14 +203,11 @@ def _provider_word(raw) -> Optional[dict]:
 def _validated_provider_words(
     payload: dict, raw_segments: list, duration: float
 ) -> Optional[List[dict]]:
-    """Return the provider's word timestamps when every word is usable.
+    """The words of the provider, or None when one of them is invalid.
 
-    Words are read from the top-level `words` array when present, else
-    from per-segment `words` arrays. Validation is all-or-nothing: any
-    malformed, out-of-order or out-of-range word rejects the whole set so
-    the caller falls back to local alignment with the transcript intact.
-    A small overrun past the audio duration is tolerated for providers
-    whose rounding differs from the decoded sample count."""
+    They are read from `words` in the response, or in its segments. The end of
+    a word may be up to one second after the end of the audio, because the
+    times are rounded differently."""
     raw_words = payload.get("words")
     if not isinstance(raw_words, list) or not raw_words:
         raw_words = []
@@ -235,28 +231,62 @@ def _validated_provider_words(
     return words or None
 
 
-def _attach_words_to_segments(segments: List[dict], words: List[dict]) -> None:
-    """Assign each word to the segment holding its midpoint (or the nearest
-    segment when it falls in a gap), in place."""
-    for seg in segments:
-        seg["words"] = []
+def _letters(text: str) -> List[Tuple[str, int]]:
+    """The letters and digits of a text with their positions, for a comparison
+    without case, spaces and punctuation."""
+    return [(c, i) for i, ch in enumerate(text)
+            if unicodedata.category(ch)[0] in "LMN" for c in ch.casefold()]
+
+
+def _words_as_in_text(words: List[dict], texts: List[str]) -> Optional[List[List[dict]]]:
+    """The words as they are written in the texts, as one list for each text.
+
+    Some providers return the words without punctuation, and the text of a
+    segment is built from its words after the diarization. None when the words
+    are not those of the texts, because a part of the text would be lost.
+    """
+    from app.qwen3_backend import _is_cjk
+
+    full = unicodedata.normalize("NFC", "\n".join(texts))
+    letters = _letters(full)
+    spans, position = [], 0
     for word in words:
-        midpoint = (word["start"] + word["end"]) / 2
-        best = None
-        best_distance = None
-        for index, seg in enumerate(segments):
-            if seg["start"] - 1e-6 <= midpoint <= seg["end"] + 1e-6:
-                best = index
-                break
-            distance = (
-                seg["start"] - midpoint
-                if midpoint < seg["start"]
-                else midpoint - seg["end"]
-            )
-            if best_distance is None or distance < best_distance:
-                best_distance = distance
-                best = index
-        segments[best]["words"].append(word)
+        own = [c for c, _ in _letters(unicodedata.normalize("NFC", word["word"]))]
+        if not own:
+            continue  # only punctuation, which is taken from the text
+        found = letters[position:position + len(own)]
+        if [c for c, _ in found] != own:
+            return None
+        position += len(own)
+        first, last = found[0][1], found[-1][1] + 1
+        if spans:
+            previous = spans[-1]
+            gap = full[previous["to"]:first]
+            space = max((i for i, ch in enumerate(gap) if ch.isspace()), default=None)
+            if space is not None:
+                # Up to the last space, the punctuation is part of the previous word
+                first = previous["to"] + space + 1
+                previous["to"] += len(gap[:space].rstrip())
+            elif gap and not _is_cjk(full[previous["to"] - 1]) and not _is_cjk(full[first]):
+                # One written word, such as "well-known"
+                previous.update(to=last, end=max(previous["end"], word["end"]))
+                continue
+            else:
+                previous["to"] = first
+        spans.append({"from": first, "to": last, "letter": found[0][1],
+                      "start": word["start"], "end": word["end"]})
+    if position != len(letters) or not spans:
+        return None
+    spans[0]["from"], spans[-1]["to"] = 0, len(full)
+
+    groups: List[List[dict]] = [[] for _ in texts]
+    breaks = [i for i, ch in enumerate(full) if ch == "\n"]
+    for span in spans:
+        groups[bisect.bisect(breaks, span["letter"])].append({
+            "word": " ".join(full[span["from"]:span["to"]].split()),
+            "start": span["start"], "end": span["end"],
+        })
+    return groups
 
 
 def _transcribe_endpoint(
@@ -272,11 +302,8 @@ def _transcribe_endpoint(
     if context:
         base_data["prompt"] = context
 
-    # Provider word timestamps are only requested when the aligner setting
-    # asks for them and the caller (or diarization) needs word times. The
-    # attempt chain downgrades granularity support step by step: both
-    # granularities, word only, then the plain verbose_json request, and
-    # finally the pre-existing plain-json retry.
+    # Requests in this order until one is accepted: with segments and words,
+    # with words only, without word timestamps, and with response_format=json.
     want_provider_words = ALIGNER == "provider" and need_word_timestamps
     attempts = []
     if want_provider_words:
@@ -301,6 +328,11 @@ def _transcribe_endpoint(
         if index == len(attempts) - 1 or resp.status_code not in (400, 422):
             break
         if index < len(attempts) - 2:
+            logger.warning(
+                "The request for word timestamps was refused by the external ASR "
+                f"provider (HTTP {resp.status_code}: {resp.text[:200]}); "
+                f"{'retrying with words only' if index == 0 else 'retrying without them'}"
+            )
             continue
         if resp.status_code == 400 and "response_format" in resp.text:
             continue
@@ -321,15 +353,6 @@ def _transcribe_endpoint(
         f"{time.time()-t0:.1f}s for {duration:.0f}s audio"
     )
 
-    provider_words = None
-    if want_provider_words:
-        provider_words = _validated_provider_words(payload, raw_segments, duration)
-        if provider_words is None:
-            logger.warning(
-                "External ASR provider word timestamps were missing or "
-                "invalid; falling back to local alignment"
-            )
-
     segments = [
         {
             "start": float(s["start"]),
@@ -340,39 +363,34 @@ def _transcribe_endpoint(
         if (s.get("text") or "").strip()
     ]
 
-    if provider_words is not None and segments:
-        _attach_words_to_segments(segments, provider_words)
-        logger.info(
-            f"External ASR ({MODEL}): using {len(provider_words)} provider "
-            "word timestamps; skipping local alignment"
+    if want_provider_words:
+        words = _validated_provider_words(payload, raw_segments, duration)
+        texts = [" ".join(text.split()) for text in
+                 ([s["text"] for s in segments] or [payload.get("text") or ""])]
+        if words and any(texts):
+            groups = _words_as_in_text(words, texts)
+        else:
+            groups = [words] if words else None
+        if groups:
+            result = {"language": detected or "en", "_asr_backend": "external",
+                      "_provider_words": True}
+            if segments:
+                for segment, own_words in zip(segments, groups):
+                    segment["words"] = own_words
+                result["segments"] = segments
+            else:
+                from app.qwen3_backend import _words_to_segments
+
+                result["segments"] = _words_to_segments(groups[0])
+                result["_segments_from_provider_words"] = True
+            result["word_segments"] = [w for s in result["segments"] for w in s["words"]]
+            logger.info(f"External ASR ({MODEL}): {len(result['word_segments'])} word "
+                        "timestamps of the provider are used; no local alignment")
+            return result
+        logger.warning(
+            "The word timestamps of the external ASR provider are missing, invalid "
+            "or incomplete; using local alignment"
         )
-        return {
-            "segments": segments,
-            "word_segments": [w for seg in segments for w in seg["words"]],
-            "language": detected or "en",
-            "_asr_backend": "external",
-            "_provider_words": True,
-        }
-
-    if provider_words is not None:
-        # The provider returned words but no usable segments; group the
-        # words into segments the same way locally aligned results do.
-        from app.qwen3_backend import _words_to_segments
-
-        built = _words_to_segments(provider_words)
-        if built:
-            logger.info(
-                f"External ASR ({MODEL}): using {len(provider_words)} provider "
-                "word timestamps; skipping local alignment"
-            )
-            return {
-                "segments": built,
-                "word_segments": provider_words,
-                "language": detected or "en",
-                "_asr_backend": "external",
-                "_provider_words": True,
-                "_segments_from_provider_words": True,
-            }
 
     if timestamped:
         result = {
