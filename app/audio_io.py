@@ -13,6 +13,7 @@ This module has no ML imports, so the CI tests and the watchdog can use it.
 """
 
 import asyncio
+import errno
 import logging
 import os
 import shutil
@@ -77,7 +78,13 @@ class UploadTooLarge(Exception):
 
 
 class AudioDecodeError(RuntimeError):
-    pass
+    """The upload is not audio that ffmpeg can decode."""
+
+
+class DecodeInterrupted(RuntimeError):
+    """The decode ended for a reason on the server: a full disk, or an ffmpeg
+    process that was killed. The upload may be valid, so the response is a
+    500 and the request can be retried."""
 
 
 # Client-visible message for a decode failure. The ffmpeg stderr behind
@@ -174,7 +181,11 @@ async def decode_to_pcm(src: str, dst: str) -> float:
     if shutil.which("ffmpeg"):
         res = await _run(ffmpeg_decode_args(src, dst))
         if res.returncode != 0:
-            raise AudioDecodeError(f"Failed to load audio: {res.stderr.decode(errors='replace')}")
+            stderr = res.stderr.decode(errors="replace")
+            if res.returncode < 0 or os.strerror(errno.ENOSPC) in stderr:
+                logger.error(f"Audio decode interrupted (exit {res.returncode}): {stderr}")
+                raise DecodeInterrupted("The audio could not be decoded because of a server error.")
+            raise AudioDecodeError(f"Failed to load audio: {stderr}")
     else:
         # No ffmpeg binary (some test setups): decode with whisperx in a
         # worker thread and store the same int16 samples.

@@ -5,8 +5,10 @@ a corrupt file, stderr text and server temp path included. The responses
 must carry only the generic message; the full text stays in the logs.
 """
 
+import asyncio
 import io
 import logging
+import subprocess
 
 import pytest
 
@@ -136,3 +138,36 @@ def test_jobs_listing_still_blames_async_jobs_when_they_are_off(
     assert r.json()["detail"] == (
         "Asynchronous jobs are disabled (ASYNC_JOBS_ENABLED=false)."
     )
+
+
+@pytest.mark.parametrize("returncode,stderr,error", [
+    (1, b"upload.mp3: Invalid data found when processing input", "AudioDecodeError"),
+    (1, b"Error writing trailer: No space left on device", "DecodeInterrupted"),
+    (-9, b"", "DecodeInterrupted"),
+])
+def test_a_server_side_decode_failure_is_not_blamed_on_the_file(
+        monkeypatch, returncode, stderr, error):
+    import app.audio_io as audio_io
+
+    async def run(cmd, timeout=None):
+        return subprocess.CompletedProcess(cmd, returncode, b"", stderr)
+
+    monkeypatch.setattr(audio_io.shutil, "which", lambda name: name)
+    monkeypatch.setattr(audio_io, "_run", run)
+    with pytest.raises(getattr(audio_io, error)):
+        asyncio.run(audio_io.decode_to_pcm("/x/upload.mp3", "/x/audio.s16"))
+
+
+@pytest.mark.parametrize("path,field", [
+    ("/asr", "audio_file"), ("/v1/audio/transcriptions", "file")])
+def test_a_server_side_decode_failure_is_a_500(client_for, monkeypatch, path, field):
+    client, _ = client_for(PRELOAD_MODEL="large-v3")
+    import app.audio_io as audio_io
+
+    async def full_disk(src, dst):
+        raise audio_io.DecodeInterrupted("The audio could not be decoded because of a server error.")
+
+    monkeypatch.setattr(audio_io, "decode_to_pcm", full_disk)
+    r = client.post(path, files={field: ("a.mp3", io.BytesIO(b"x"), "audio/mpeg")})
+    assert r.status_code == 500, r.text
+    _assert_no_leak(r.text)
