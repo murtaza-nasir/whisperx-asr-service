@@ -42,6 +42,7 @@ from app.pipeline import (
     validate_language,
     preload_whisper_model,
     describe_model_settings,
+    DIARIZE_BACKEND,
     DiarizationError,
     _whisper_models as loaded_models,
 )
@@ -404,6 +405,7 @@ async def health_check():
         "device": DEVICE,
         "loaded_models": list(loaded_models.keys()),
         "serve_mode": SERVE_MODE,
+        "diarization_backend": DIARIZE_BACKEND,
         "reasons": reasons,
         "resources": resources,
         "capabilities": jobs_mod.capabilities(),

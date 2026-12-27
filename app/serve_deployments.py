@@ -36,11 +36,10 @@ from app.pipeline import (
     diarize as _diarize,
     load_whisper_model,
     load_align_model,
-    load_diarize_pipeline,
+    preload_diarization_pipeline,
     preload_whisper_model,
     DEFAULT_MODEL,
     DEVICE,
-    HF_TOKEN,
     _env_int,
     _whisper_models,
 )
@@ -291,9 +290,7 @@ class FullPipelineDeployment(_StageWorker):
         # Never fatal: a bad PRELOAD_MODEL is logged and the replica still
         # starts (it used to raise here and crash-loop the replica).
         preload_whisper_model("FullPipelineDeployment")
-        if HF_TOKEN:
-            logger.info("FullPipelineDeployment: preloading diarization pipeline")
-            load_diarize_pipeline()
+        preload_diarization_pipeline("FullPipelineDeployment")
 
         self._ready = True
         logger.info("FullPipelineDeployment: initialisation complete, ready to serve")
@@ -431,7 +428,7 @@ class AlignDeployment(_StageWorker):
     max_ongoing_requests=STAGE_MAX_ONGOING_REQUESTS,
 )
 class DiarizeDeployment(_StageWorker):
-    """Stage 3: Pyannote speaker diarization."""
+    """Stage 3: speaker diarization (pyannote or Nemotron)."""
 
     def __init__(self):
         _attach_serve_handlers_to_app_logger()
@@ -443,9 +440,7 @@ class DiarizeDeployment(_StageWorker):
                 f"DiarizeDeployment: initialising on cuda:{gpu_id}, "
                 f"CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', 'not set')}"
             )
-        if HF_TOKEN:
-            logger.info("DiarizeDeployment: preloading diarization pipeline")
-            load_diarize_pipeline()
+        preload_diarization_pipeline("DiarizeDeployment")
         self._ready = True
 
     def check_health(self):

@@ -226,6 +226,40 @@ if DIARIZE_ON_ERROR not in ("flag", "fail"):
     logger.warning(f"DIARIZE_ON_ERROR={DIARIZE_ON_ERROR!r} is not flag or fail; using flag")
     DIARIZE_ON_ERROR = "flag"
 
+# Diarization backend selection. "pyannote" (default) is the existing
+# community-1 pipeline. "nemotron" runs NVIDIA Nemotron-3-Diarization
+# offline through Transformers, in-process. The backend is fixed for the
+# lifetime of the process; restart to change it. An unknown value fails
+# startup instead of silently falling back.
+DIARIZE_BACKENDS = ("pyannote", "nemotron")
+DIARIZE_BACKEND = (_env_or_none("DIARIZE_BACKEND") or "pyannote").lower()
+if DIARIZE_BACKEND not in DIARIZE_BACKENDS:
+    raise ValueError(
+        f"DIARIZE_BACKEND={DIARIZE_BACKEND!r} is not supported. "
+        "Accepted values: pyannote, nemotron (unset chooses pyannote)."
+    )
+
+NEMOTRON_MODEL_ID = "nvidia/Nemotron-3-Diarization"
+NEMOTRON_MAX_SPEAKERS = 8
+
+
+def describe_diarization_backend() -> str:
+    """One line naming the diarization backend and its capabilities."""
+    if DIARIZE_BACKEND == "nemotron":
+        return (
+            f"Diarization backend: nemotron (model: {NEMOTRON_MODEL_ID}, "
+            f"automatic speaker count up to {NEMOTRON_MAX_SPEAKERS}, "
+            "speaker embeddings unavailable, speaker-count hints ignored)"
+        )
+    return (
+        "Diarization backend: pyannote "
+        "(model: pyannote/speaker-diarization-community-1, "
+        "speaker embeddings available, speaker-count hints supported)"
+    )
+
+
+logger.info(describe_diarization_backend())
+
 
 class DiarizationError(RuntimeError):
     """Diarization failed and DIARIZE_ON_ERROR=fail."""
@@ -506,8 +540,10 @@ _whisper_models_last_used: Dict[str, float] = {}
 _whisper_models_in_use: Dict[str, int] = {}
 _align_models: Dict[str, Tuple[Any, Any]] = {}
 _align_models_last_used: Dict[str, float] = {}
-_diarize_pipeline: Optional[DiarizationPipeline] = None
+_diarize_pipeline: Optional[Any] = None
 _diarize_last_used: Optional[float] = None
+_nemotron_notice_lock = threading.Lock()
+_nemotron_notices: set = set()
 
 _eviction_thread_lock = threading.Lock()
 _eviction_thread_started = False
@@ -873,26 +909,109 @@ def _apply_diarize_tuning(pipeline_wrapper: DiarizationPipeline) -> None:
         logger.warning(f"Failed to apply diarization hyperparameter overrides ({e}); using defaults")
 
 
-def load_diarize_pipeline() -> DiarizationPipeline:
-    """Load diarization pipeline (singleton, thread-safe)."""
-    global _diarize_pipeline, _diarize_last_used
+def _log_nemotron_once(key: str, message: str, first_level: int) -> None:
+    """Log a Nemotron capability notice once per process, then at DEBUG."""
+    with _nemotron_notice_lock:
+        first = key not in _nemotron_notices
+        if first:
+            _nemotron_notices.add(key)
+    if first:
+        logger.log(first_level, message)
+    else:
+        logger.debug(message)
+
+
+class _NemotronDiarizer:
+    """NVIDIA Nemotron-3-Diarization via Transformers' offline API."""
+
+    def __init__(self, processor, model):
+        self.processor = processor
+        self.model = model
+
+    def diarize(self, audio: np.ndarray) -> SpeakerTurns:
+        inputs = self.processor(audio, sampling_rate=16000)
+        inputs = inputs.to(self.model.device, dtype=self.model.dtype)
+        with torch.inference_mode():
+            logits = self.model(**inputs).logits
+        cancellation.check()
+        segments = self.processor.extract_speaker_dict(
+            logits, inputs["attention_mask"]
+        )[0]
+        turns = []
+        for segment in segments:
+            speaker = segment["Speaker"]
+            try:
+                label = f"SPEAKER_{int(speaker):02d}"
+            except (TypeError, ValueError):
+                label = str(speaker)
+            turns.append(
+                (float(segment["Start"]), float(segment["End"]), label)
+            )
+        return SpeakerTurns(turns)
+
+
+def _load_nemotron_diarizer() -> _NemotronDiarizer:
+    global _diarize_pipeline
     if _diarize_pipeline is None:
         with _model_load_lock:
             if _diarize_pipeline is None:
-                logger.info("Loading diarization pipeline: pyannote/speaker-diarization-community-1")
-                pipeline = DiarizationPipeline(
-                    model_name="pyannote/speaker-diarization-community-1",
-                    use_auth_token=HF_TOKEN,
-                    device=torch.device(DEVICE),
+                from transformers import (
+                    AutoModelForAudioFrameClassification,
+                    AutoProcessor,
                 )
-                _apply_diarize_tuning(pipeline)
-                share_embedding_passes(getattr(pipeline, "model", None))
-                _diarize_pipeline = pipeline
+
+                logger.info(
+                    f"Loading diarization pipeline: {NEMOTRON_MODEL_ID} (nemotron backend)"
+                )
+                processor = AutoProcessor.from_pretrained(NEMOTRON_MODEL_ID)
+                model = AutoModelForAudioFrameClassification.from_pretrained(
+                    NEMOTRON_MODEL_ID
+                )
+                model = model.to(DEVICE)
+                model.eval()
+                _diarize_pipeline = _NemotronDiarizer(processor, model)
                 logger.info("Diarization pipeline loaded")
+    return _diarize_pipeline
+
+
+def load_diarize_pipeline():
+    """Load the configured diarization pipeline (singleton, thread-safe)."""
+    global _diarize_pipeline, _diarize_last_used
+    if DIARIZE_BACKEND == "nemotron":
+        pipeline = _load_nemotron_diarizer()
+    else:
+        if _diarize_pipeline is None:
+            with _model_load_lock:
+                if _diarize_pipeline is None:
+                    logger.info("Loading diarization pipeline: pyannote/speaker-diarization-community-1")
+                    pipeline = DiarizationPipeline(
+                        model_name="pyannote/speaker-diarization-community-1",
+                        use_auth_token=HF_TOKEN,
+                        device=torch.device(DEVICE),
+                    )
+                    _apply_diarize_tuning(pipeline)
+                    share_embedding_passes(getattr(pipeline, "model", None))
+                    _diarize_pipeline = pipeline
+                    logger.info("Diarization pipeline loaded")
+        pipeline = _diarize_pipeline
     with _model_load_lock:
         _diarize_last_used = time.time()
     _ensure_eviction_thread()
-    return _diarize_pipeline
+    return pipeline
+
+
+def preload_diarization_pipeline(where: str = "startup") -> bool:
+    """Preload the configured diarization pipeline for Ray deployments.
+
+    Pyannote still needs HF_TOKEN, as before; Nemotron needs no token.
+    Simple mode keeps loading it lazily on the first request.
+    """
+    logger.info(describe_diarization_backend())
+    if DIARIZE_BACKEND == "pyannote" and not HF_TOKEN:
+        return False
+    logger.info(f"{where}: preloading diarization pipeline")
+    load_diarize_pipeline()
+    return True
 
 
 @contextmanager
@@ -1074,28 +1193,54 @@ def diarize(
     """
     global _diarize_last_used
 
-    if not HF_TOKEN:
+    if DIARIZE_BACKEND == "pyannote" and not HF_TOKEN:
         logger.warning("Speaker diarization requested but HF_TOKEN not set")
         result["_diarization"] = {"status": "unavailable", "error": "HF_TOKEN is not set"}
         return result, None
 
     logger.info("Starting speaker diarization...")
     diarize_params: Dict[str, Any] = {}
-    if num_speakers is not None:
-        diarize_params["num_speakers"] = num_speakers
-        logger.info(f"Diarization with exact speaker count: {num_speakers}")
-    else:
+    if DIARIZE_BACKEND == "nemotron":
+        hints = []
+        if num_speakers is not None:
+            hints.append(f"num_speakers={num_speakers}")
         if min_speakers is not None:
-            diarize_params["min_speakers"] = min_speakers
+            hints.append(f"min_speakers={min_speakers}")
         if max_speakers is not None:
-            diarize_params["max_speakers"] = max_speakers
-        logger.info(f"Diarization with speaker range: {min_speakers}-{max_speakers}")
-    if return_speaker_embeddings:
-        diarize_params["return_embeddings"] = True
-        logger.info("Speaker embeddings will be returned")
+            hints.append(f"max_speakers={max_speakers}")
+        if hints:
+            _log_nemotron_once(
+                "speaker_count_hints",
+                "DIARIZE_BACKEND=nemotron ignores speaker-count hints "
+                f"({', '.join(hints)}); the model detects up to "
+                f"{NEMOTRON_MAX_SPEAKERS} speakers automatically",
+                logging.WARNING,
+            )
+        if return_speaker_embeddings:
+            _log_nemotron_once(
+                "speaker_embeddings",
+                "Speaker embeddings are not available with "
+                "DIARIZE_BACKEND=nemotron; the response will omit "
+                "speaker_embeddings",
+                logging.INFO,
+            )
+    else:
+        if num_speakers is not None:
+            diarize_params["num_speakers"] = num_speakers
+            logger.info(f"Diarization with exact speaker count: {num_speakers}")
+        else:
+            if min_speakers is not None:
+                diarize_params["min_speakers"] = min_speakers
+            if max_speakers is not None:
+                diarize_params["max_speakers"] = max_speakers
+            logger.info(f"Diarization with speaker range: {min_speakers}-{max_speakers}")
+        if return_speaker_embeddings:
+            diarize_params["return_embeddings"] = True
+            logger.info("Speaker embeddings will be returned")
 
     last_error: Optional[BaseException] = None
-    for shrink in (1, 4, 16):
+    attempts = (1,) if DIARIZE_BACKEND == "nemotron" else (1, 4, 16)
+    for shrink in attempts:
         cancellation.check()
         try:
             with _timed("diarization", audio):
@@ -1113,7 +1258,7 @@ def diarize(
         except Exception as e:
             last_error = e
             clear_gpu_memory()
-            if _is_out_of_memory(e) and shrink < 16:
+            if DIARIZE_BACKEND == "pyannote" and _is_out_of_memory(e) and shrink < 16:
                 logger.warning(f"Speaker diarization ran out of memory; retrying with smaller batches: {e}")
                 continue
             break
@@ -1151,34 +1296,39 @@ def usable_embeddings(embeddings):
 def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shrink=1):
     speaker_embeddings = None
     diarize_model = load_diarize_pipeline()
-    model = getattr(diarize_model, "model", None)
 
-    if model is not None:
-        # The pyannote pipeline is called directly: the whisperx wrapper
-        # returns only the turns that may overlap. Where two people talk at
-        # once, a word then belongs to both turns equally. The exclusive turns
-        # name one speaker at any time.
-        counts = {k: v for k, v in diarize_params.items() if k != "return_embeddings"}
-        with _smaller_batches(model, shrink):
-            output = model({"waveform": torch.from_numpy(audio[None, :]), "sample_rate": 16000},
-                           hook=cancellation.check, **counts)
-        turns = SpeakerTurns((turn.start, turn.end, speaker) for turn, _, speaker
-                             in output.exclusive_speaker_diarization.itertracks(yield_label=True))
-        if return_speaker_embeddings and output.speaker_embeddings is not None:
-            speaker_embeddings = {
-                speaker: output.speaker_embeddings[i].tolist()
-                for i, speaker in enumerate(output.speaker_diarization.labels())
-            }
+    if DIARIZE_BACKEND == "nemotron":
+        turns = diarize_model.diarize(audio)
         result = assign_speakers(turns, result, DIARIZE_FILL_NEAREST)
     else:
-        diarize_segments = diarize_model(audio, **diarize_params)
-        if return_speaker_embeddings and isinstance(diarize_segments, tuple):
-            diarize_segments, speaker_embeddings = diarize_segments
-        # assign_word_speakers modifies the transcript in place; work on a copy
-        # so a failed attempt leaves the original intact for the retry.
-        result = whisperx.assign_word_speakers(
-            diarize_segments, copy.deepcopy(result), fill_nearest=DIARIZE_FILL_NEAREST
-        )
+        model = getattr(diarize_model, "model", None)
+
+        if model is not None:
+            # The pyannote pipeline is called directly: the whisperx wrapper
+            # returns only the turns that may overlap. Where two people talk at
+            # once, a word then belongs to both turns equally. The exclusive turns
+            # name one speaker at any time.
+            counts = {k: v for k, v in diarize_params.items() if k != "return_embeddings"}
+            with _smaller_batches(model, shrink):
+                output = model({"waveform": torch.from_numpy(audio[None, :]), "sample_rate": 16000},
+                               hook=cancellation.check, **counts)
+            turns = SpeakerTurns((turn.start, turn.end, speaker) for turn, _, speaker
+                                 in output.exclusive_speaker_diarization.itertracks(yield_label=True))
+            if return_speaker_embeddings and output.speaker_embeddings is not None:
+                speaker_embeddings = {
+                    speaker: output.speaker_embeddings[i].tolist()
+                    for i, speaker in enumerate(output.speaker_diarization.labels())
+                }
+            result = assign_speakers(turns, result, DIARIZE_FILL_NEAREST)
+        else:
+            diarize_segments = diarize_model(audio, **diarize_params)
+            if return_speaker_embeddings and isinstance(diarize_segments, tuple):
+                diarize_segments, speaker_embeddings = diarize_segments
+            # assign_word_speakers modifies the transcript in place; work on a copy
+            # so a failed attempt leaves the original intact for the retry.
+            result = whisperx.assign_word_speakers(
+                diarize_segments, copy.deepcopy(result), fill_nearest=DIARIZE_FILL_NEAREST
+            )
     speaker_embeddings = usable_embeddings(speaker_embeddings)
     if speaker_embeddings:
         logger.info(f"Received speaker embeddings for {len(speaker_embeddings)} speakers")

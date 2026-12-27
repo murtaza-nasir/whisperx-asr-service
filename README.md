@@ -22,7 +22,7 @@ A simple ASR API service powered by WhisperX for transcription with speaker diar
 ## What This Does
 
 - Transcribes audio files using OpenAI Whisper models
-- Identifies speakers ("Who spoke when") using Pyannote.audio
+- Identifies speakers ("Who spoke when") using Pyannote.audio (default) or NVIDIA Nemotron-3-Diarization (`DIARIZE_BACKEND=nemotron`; no Hugging Face token, no speaker embeddings)
 - Returns word-level timestamps
 - Supports 90+ languages
 - Outputs JSON, SRT, VTT, TSV formats
@@ -36,12 +36,13 @@ A simple ASR API service powered by WhisperX for transcription with speaker diar
 - **GPU recommended, not required**: ~5GB VRAM is sufficient for the large models. For use without a GPU, remove the GPU reservation from the Compose file and leave `DEVICE`, `COMPUTE_TYPE` and `BATCH_SIZE` unset. The CPU is then used, with `int8` and a batch size of 2. Transcription on a CPU is slow, and only the tiny, base and small models are practical.
 - **File size limits**: Large audio files (>1GB) can cause out-of-memory errors
 - **VRAM usage**: Memory consumption increases with file size and diarization
+- **Diarization backends**: the default pyannote backend supports 256-dimensional speaker embeddings, speaker-count hints and diarization tuning. The optional, opt-in Nemotron backend needs no Hugging Face token or model agreements, detects up to 8 speakers automatically, ignores speaker-count hints and does not return speaker embeddings. Speakr v0.12.4 and later can compute local speaker embeddings on the Speakr server when the service returns none. Nemotron also used about 360-400 MB more PyTorch-allocated VRAM in project tests and has no out-of-memory batch retry. See [Choosing a Diarization Backend](#choosing-a-diarization-backend).
 - **Breaking changes**: These are possible in 0.x releases. Pin the version you run and read the release notes before upgrading.
 
 ## How It Works
 
 ```
-Audio --> Whisper (transcription) --> Wav2Vec2 (alignment) --> Pyannote (speaker ID) --> Output
+Audio --> Whisper (transcription) --> Wav2Vec2 (alignment) --> Speaker diarization (Pyannote default or Nemotron) --> Output
 ```
 
 The service supports two serving modes:
@@ -66,7 +67,9 @@ GPU memory requirements vary by model size:
 
 *Note: Measured on an RTX 3090 (float16, batch 16) running transcription +
 alignment + pyannote community-1 diarization. Leave headroom above these
-figures for concurrent requests and larger batches.*
+figures for concurrent requests and larger batches. In project tests, the
+Nemotron backend allocated about 360-400 MB more VRAM than pyannote on the
+same ASR model and workload; add headroom if you set `DIARIZE_BACKEND=nemotron`.*
 
 For the other accepted models, see [Model Selection](docs/configuration.md#model-selection).
 
@@ -86,7 +89,7 @@ For the other accepted models, see [Model Selection](docs/configuration.md#model
 
 - **Docker** and **Docker Compose** 2.24 or later
 - **NVIDIA Docker Runtime** (for GPU support)
-- **Hugging Face Account** (for speaker diarization models)
+- **Hugging Face Account** (for the default pyannote diarization models; not needed with `DIARIZE_BACKEND=nemotron`)
 
 ## Image Variants
 
@@ -123,9 +126,11 @@ docker build \
 
 Get up and running in 3 steps using the prebuilt Docker image:
 
-### 1. Get Hugging Face Token and Model Access
+### 1. Get Hugging Face Token and Model Access (default pyannote backend)
 
-Speaker diarization requires a Hugging Face token and model access:
+Speaker diarization with the default pyannote backend requires a Hugging Face token and model access. The optional Nemotron backend (`DIARIZE_BACKEND=nemotron`, see [Choosing a Diarization Backend](#choosing-a-diarization-backend)) needs no token and no model agreements.
+
+> **Using Nemotron instead?** You can skip steps 1a to 1c. An existing `HF_TOKEN` can stay in `.env`; the Nemotron backend does not use it because no token is needed. Nemotron detects up to 8 speakers automatically and **does not return speaker embeddings**: `return_speaker_embeddings=true` returns HTTP 200 without the `speaker_embeddings` field. See [Choosing a Diarization Backend](#choosing-a-diarization-backend).
 
 **a) Create Hugging Face Account:**
 - Visit: [https://huggingface.co/join](https://huggingface.co/join) and sign up
@@ -158,6 +163,8 @@ COMPUTE_TYPE=float16
 BATCH_SIZE=16
 PRELOAD_MODEL=large-v3
 MAX_FILE_SIZE_MB=1000
+# Optional: use Nemotron diarization (no token needed, no speaker embeddings)
+# DIARIZE_BACKEND=nemotron
 # Serve mode: simple (default) or ray (Ray Serve with batching)
 SERVE_MODE=simple
 EOF
@@ -226,6 +233,71 @@ curl -X POST "http://localhost:9000/asr?language=en" \
 
 ---
 
+## Choosing a Diarization Backend
+
+`DIARIZE_BACKEND` selects the backend when the container starts (default `pyannote`; restart after changing it; an unknown value fails startup). Only one backend is active per service. Nemotron is fully opt-in: unless `DIARIZE_BACKEND=nemotron` is set, the service always uses the traditional pyannote backend with unchanged behaviour.
+
+| | `pyannote` (default) | `nemotron` (`DIARIZE_BACKEND=nemotron`) |
+|---|---|---|
+| Model | `pyannote/speaker-diarization-community-1` | `nvidia/Nemotron-3-Diarization` (OpenMDW 1.1) |
+| `HF_TOKEN` and model agreements | Required | Not required; an existing `HF_TOKEN` stays in `.env` and is not used |
+| Speaker count | Automatic, or `num_speakers`/`min_speakers`/`max_speakers` | Automatic, up to 8 speakers; speaker-count hints are ignored with a warning |
+| `speaker_embeddings` | 256-dimensional vectors when requested | **Not available**; `return_speaker_embeddings=true` returns HTTP 200 without the `speaker_embeddings` field |
+| Tuning (`DIARIZE_CLUSTERING_THRESHOLD`, `DIARIZE_MIN_DURATION_OFF`, `DIARIZE_PARAM_OVERRIDES`) | Supported | Not applicable |
+| Out-of-memory retry | Retries with smaller batches | Single attempt |
+| Memory (project tests, ASR model `small`) | Baseline | About 360-400 MB more PyTorch-allocated VRAM than pyannote; model download about 397 MB |
+| `/health` | Reports `diarization_backend: "pyannote"` | Reports `diarization_backend: "nemotron"` |
+| Typical choice | Speaker identification, existing voice profiles, known speaker count, pyannote tuning | Token-free setup, lower diarization overhead, automatic speaker count up to 8, no embeddings needed (Speakr v0.12.4+ can compute local embeddings) |
+
+`DIARIZE_ON_ERROR`, `DIARIZE_FILL_NEAREST`, `RESEGMENT_BY_SPEAKER`, output formats, `X-Diarization-Status` and the rest of the response shape apply to both backends.
+
+**Practical cases:**
+
+- **No Hugging Face account or token:** use `DIARIZE_BACKEND=nemotron`. No model agreements are needed, and `HF_TOKEN` can remain set in `.env` because Nemotron does not use it.
+- **Speaker-labelled transcripts only (no embeddings):** in project tests with ASR model `small`, Nemotron had 2.2x to 5.3x lower diarization overhead and 10% to 32% lower direct `/asr` request time with `diarize=true` than pyannote, with lower diarization error on 10 of 11 labelled clips and exact speaker counts on 11 of 11 (including 3 to 6 speakers and two real meetings). These measurements are from one GPU host and are indicative; both backends still have high error on overlapping speech, and pyannote had lower DER on one of the two meetings (30.0% vs 31.0%). Through Speakr, `/jobs` polling every 15 s, summary generation and local embedding extraction can mask these direct ASR savings; see [Using Nemotron with Speakr](#using-nemotron-with-speakr).
+- **Speaker embeddings in the ASR response, existing WhisperX voice profiles or matching speakers across requests:** keep `pyannote` (the default). Nemotron does not produce embeddings, so any client that depends on `speaker_embeddings` must use pyannote. Speakr v0.12.4 and later can compute local speaker embeddings on the Speakr server (CAM++, CPU) when the service returns none; see [Using Nemotron with Speakr](#using-nemotron-with-speakr).
+- **Known speaker count or clustering tuning:** keep `pyannote`; Nemotron ignores `num_speakers`/`min_speakers`/`max_speakers` (accepted with HTTP 200, with a one-time warning) and the pyannote tuning variables have no effect.
+- **Tight GPU memory:** pyannote used about 360-400 MB less PyTorch-allocated VRAM in project tests. Check headroom before using Nemotron on a tight GPU. The Nemotron model also downloads about 397 MB on first use.
+
+**Enable Nemotron:** add this to `.env` and restart the container. Leave `HF_TOKEN` in place if it is already set; it is not used by Nemotron.
+
+```ini
+DIARIZE_BACKEND=nemotron
+```
+
+Or with `docker run`:
+
+```bash
+docker run -d \
+  --name whisperx-asr-api \
+  --gpus all \
+  -p 9000:9000 \
+  -e DEVICE=cuda \
+  -e COMPUTE_TYPE=float16 \
+  -e BATCH_SIZE=16 \
+  -e DIARIZE_BACKEND=nemotron \
+  -e PRELOAD_MODEL=large-v3 \
+  -v whisperx-cache:/.cache \
+  --restart unless-stopped \
+  learnedmachine/whisperx-asr-service:latest
+```
+
+Check the active backend and run a diarized request:
+
+```bash
+curl -s http://localhost:9000/health | jq -c '{status, diarization_backend}'
+# {"status":"healthy","diarization_backend":"nemotron"}
+
+curl -X POST "http://localhost:9000/asr?model=small&diarize=true&output_format=json" \
+  -F "audio_file=@meeting.mp3"
+```
+
+Nemotron chooses the number of speakers automatically, up to 8. Passing `num_speakers`, `min_speakers` or `max_speakers` returns HTTP 200 but the hints are ignored and a warning is logged once per process. Requesting `return_speaker_embeddings=true` also returns HTTP 200, with `"diarization": {"status": "ok"}` and no `speaker_embeddings` field, and logs a notice once per process. Segment and word shapes, speaker labels, SRT/VTT prefixes and `X-Diarization-Status` are unchanged.
+
+For details and examples, see [docs/configuration.md](docs/configuration.md#diarization-backend) and [docs/api-documentation.md](docs/api-documentation.md#diarization-backends).
+
+---
+
 ## Build from Source (Advanced)
 
 For development or if you want to build from source:
@@ -243,7 +315,8 @@ cd whisperx-asr-service
 # Copy example environment file
 cp .env.example .env
 
-# Edit .env and add your Hugging Face token
+# Edit .env (add a Hugging Face token for the default pyannote backend;
+# Nemotron needs no token)
 nano .env
 ```
 
@@ -326,6 +399,49 @@ ASR_BASE_URL=http://<GPU_MACHINE_IP>:9000
 ```
 
 **Note:** Replace `<GPU_MACHINE_IP>` with your GPU server's IP address. Use firewall rules to restrict access to trusted machines only.
+
+### Using Nemotron with Speakr
+
+The Speakr configuration above is the same for both diarization backends. To use Nemotron, change the WhisperX service and, for voice profiles, enable local speaker embeddings in Speakr v0.12.4 or later.
+
+On the WhisperX service, add this to `.env` and restart the container:
+
+```bash
+DIARIZE_BACKEND=nemotron
+# HF_TOKEN can stay in .env; Nemotron does not use it
+```
+
+Or add `-e DIARIZE_BACKEND=nemotron` to the `docker run` command. Verify the active backend:
+
+```bash
+curl -s http://localhost:9000/health | jq -c '{status, diarization_backend}'
+# {"status":"healthy","diarization_backend":"nemotron"}
+```
+
+Speakr's `.env` for Nemotron:
+
+```bash
+USE_ASR_ENDPOINT=true
+ASR_BASE_URL=http://whisperx-asr-api:9000
+# Nemotron returns no embeddings regardless of this setting
+ASR_RETURN_SPEAKER_EMBEDDINGS=false
+# Optional, Speakr v0.12.4+: compute speaker embeddings on the Speakr server
+# LOCAL_SPEAKER_EMBEDDINGS=true
+```
+
+With the default pyannote backend, Speakr uses `ASR_RETURN_SPEAKER_EMBEDDINGS=true` to receive WhisperX's 256-dimensional embeddings.
+
+`ASR_RETURN_SPEAKER_EMBEDDINGS` is a Speakr setting, not a WhisperX variable. Nemotron ignores it either way: whether Speakr requests embeddings (`true`) or not (`false`), the response has no `speaker_embeddings` field. Setting it to `false` (or leaving it unset) avoids Speakr's startup voice-embedding canary warning (`Voice embedding check could not run: expected exactly one speaker in the canary, got 0`, where `0` is the number of returned embeddings) and removes `SPEAKER_EMBEDDINGS` from Speakr's advertised capabilities. With `true`, transcription, speaker labels and local embeddings still work.
+
+What to expect with Speakr and Nemotron:
+
+- Speakr's startup voice-embedding check sends `diarize=true`, `return_speaker_embeddings=true`, `min_speakers=1` and `max_speakers=1`. With Nemotron this request returns HTTP 200 with `"diarization": {"status": "ok"}` and no `speaker_embeddings` field. Transcripts and speaker labels still work.
+- Nemotron detects up to 8 speakers automatically. The `min_speakers`/`max_speakers` hints from Speakr are accepted but ignored, with a warning logged once per process.
+- **Voice profiles with Speakr v0.12.4 and later:** Speakr can compute local speaker embeddings on the Speakr server with the included CAM++ model on the CPU when the transcription service returns no embeddings. Enable `local_speaker_embeddings` in **Admin -> System settings** or set `LOCAL_SPEAKER_EMBEDDINGS=true` in Speakr's `.env`. The option is off by default and applies to all users. A speaker needs at least 15 seconds of solo (non-overlapping) speech in the recording to get a local embedding (`VOICE_PROFILE_MIN_SPEECH_SECONDS`, 15 s by default); shorter speakers get no embedding for that recording. Local embeddings use their own voice space, so profiles built with WhisperX embeddings do not match them, and Speakr's documentation reports weaker cross-recording recognition than WhisperX embeddings (17 of 20 known speakers suggested vs 20 of 20 in its test). Voice embeddings are biometric data; review Speakr's privacy notes before enabling. For existing WhisperX voice profiles or stronger recognition, keep the default pyannote backend with `HF_TOKEN`.
+- End-to-end Speakr wait times were comparable between backends in live tests: `/jobs` polling every 15 s, summary generation and the CPU cost of local embeddings (about 0.4-1.4 s vs 0.01-0.03 s to store pyannote's native embeddings in the tested clips) can hide the direct ASR savings.
+- Nemotron used about 360-400 MB more PyTorch-allocated VRAM than pyannote in project tests; check GPU headroom before switching.
+
+See [Choosing a Diarization Backend](#choosing-a-diarization-backend) for the full comparison.
 
 ## Configuration
 
@@ -453,7 +569,7 @@ This service can run completely offline after an initial setup with internet acc
 ### Initial Setup (requires internet)
 
 1. Start the container with internet access
-2. Run at least one transcription request with diarization enabled to cache all models:
+2. Run at least one transcription request with diarization enabled to cache all models for the configured `DIARIZE_BACKEND`:
    ```bash
    curl -X POST "http://localhost:9000/asr?diarize=true" \
      -F "audio_file=@test.mp3"
@@ -461,7 +577,7 @@ This service can run completely offline after an initial setup with internet acc
 3. This downloads and caches:
    - Whisper model (e.g., large-v3)
    - Alignment model (wav2vec2)
-   - Pyannote speaker diarization models
+   - Speaker diarization models for the active backend: Pyannote models with the default backend, or the Nemotron model (about 397 MB) with `DIARIZE_BACKEND=nemotron`
 
 ### Enable Offline Mode
 
@@ -508,7 +624,8 @@ If the machine that runs the service has no internet at all, populate the cache 
 |-----------|---------------|-------|
 | Whisper models | `/.cache/models--Systran--faster-whisper-*` | Downloaded on first use |
 | Alignment model | `/.cache/wav2vec2_*.pth` | Downloaded on first alignment |
-| Pyannote models | `/.cache/hub/models--pyannote--*` | Downloaded on first diarization |
+| Pyannote models | `/.cache/hub/models--pyannote--*` | Downloaded on first pyannote diarization |
+| Nemotron model | `/.cache/hub/models--nvidia--Nemotron-3-Diarization` | Downloaded on first nemotron diarization |
 | NLTK tokenizers | `/.cache/nltk_data/` | Pre-downloaded in Docker image |
 
 ### Troubleshooting Offline Mode
@@ -516,7 +633,7 @@ If the machine that runs the service has no internet at all, populate the cache 
 If you see errors like `Failed to resolve 'huggingface.co'`:
 1. Ensure you ran a full transcription with diarization while online
 2. Verify `HF_HUB_OFFLINE=1` is set in `.env` (or directly in the container environment in `docker-compose.yml`) and passed to the container
-3. Check the cache volume contains the models: `docker exec whisperx-asr-api ls -la /.cache/` (faster-whisper models) and `docker exec whisperx-asr-api ls -la /.cache/hub/` (pyannote/HuggingFace models)
+3. Check the cache volume contains the models: `docker exec whisperx-asr-api ls -la /.cache/` (faster-whisper models) and `docker exec whisperx-asr-api ls -la /.cache/hub/` (pyannote or `nvidia--Nemotron-3-Diarization` and other Hugging Face models)
 
 ## Troubleshooting
 
@@ -557,10 +674,13 @@ sudo systemctl restart docker
 **Symptom:** No speaker labels in output
 
 **Solutions:**
-1. Verify HF_TOKEN is set correctly
-2. Accept model user agreements on Hugging Face
+1. Verify HF_TOKEN is set correctly (required for the default pyannote backend; `DIARIZE_BACKEND=nemotron` needs no token and does not use `HF_TOKEN`)
+2. Accept model user agreements on Hugging Face (pyannote only)
 3. Check logs for diarization errors: `docker compose logs`
 4. Ensure `diarize=true` in request
+5. Check the active backend with `curl -s http://localhost:9000/health | jq .diarization_backend`. If it is `nemotron`, remember that it detects up to 8 speakers automatically; `num_speakers`, `min_speakers` and `max_speakers` are ignored with a warning in the log
+6. If `speaker_embeddings` is missing, check `/health`: the `nemotron` backend does not produce speaker embeddings. `return_speaker_embeddings=true` still returns HTTP 200, omits the `speaker_embeddings` field and logs a notice. Keep the default `pyannote` backend if your application needs embeddings
+7. If the first Nemotron request fails while downloading, check that the container can reach Hugging Face or pre-populate the cache with `nvidia--Nemotron-3-Diarization`; the weights are about 397 MB
 
 ### Slow Processing
 

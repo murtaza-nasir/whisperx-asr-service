@@ -78,8 +78,78 @@ def server(request, tmp_path_factory):
         proc.kill()
 
 
+def _env_with(tmp_dir, name, extra):
+    path = os.path.join(tmp_dir, name)
+    with open(MINIMAL_ENV, encoding="utf-8") as src, open(path, "w", encoding="utf-8") as dst:
+        dst.write(src.read())
+        for key, value in extra.items():
+            dst.write(f"{key}={value}\n")
+    return path
+
+
+def _start_stub(env_file):
+    port = _free_port()
+    proc = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "stub_server.py"), "--env-file", env_file,
+         "--port", str(port), "--timeout", "60"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=REPO_ROOT)
+    deadline, log = time.time() + 90, []
+    while time.time() < deadline:
+        line = proc.stdout.readline()
+        if not line and proc.poll() is not None:
+            break
+        log.append(line)
+        if line.startswith("READY "):
+            break
+    else:
+        proc.kill()
+    if proc.poll() is not None:
+        pytest.fail("stub server exited:\n" + "".join(log[-60:]))
+    return proc, f"http://127.0.0.1:{port}"
+
+
+@pytest.fixture(scope="module")
+def nemotron_server(tmp_path_factory):
+    env_file = _env_with(str(tmp_path_factory.mktemp("nemotron")), "nemotron.env",
+                         {"DIARIZE_BACKEND": "nemotron"})
+    proc, url = _start_stub(env_file)
+    yield url
+    proc.terminate()
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
 def test_health(server):
-    assert httpx.get(server + "/health", timeout=10).status_code == 200
+    r = httpx.get(server + "/health", timeout=10)
+    assert r.status_code == 200
+    assert r.json()["diarization_backend"] == "pyannote"
+
+
+def test_nemotron_backend_end_to_end(nemotron_server):
+    health = httpx.get(nemotron_server + "/health", timeout=10)
+    assert health.status_code == 200
+    assert health.json()["diarization_backend"] == "nemotron"
+
+    params = {"model": "small", "diarize": "true", "word_timestamps": "true",
+              "output_format": "json", "return_speaker_embeddings": "true",
+              "num_speakers": "2", "min_speakers": "1", "max_speakers": "4"}
+    r = httpx.post(nemotron_server + "/asr", params=params,
+                   files={"audio_file": ("a.wav", _wav(12.0), "audio/wav")}, timeout=60)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["diarization"] == {"status": "ok"}
+    assert "speaker_embeddings" not in body
+    speakers = {s.get("speaker") for s in body["segments"] if s.get("speaker")}
+    assert speakers == {"SPEAKER_00", "SPEAKER_01"}
+
+    for fmt in ("srt", "vtt"):
+        r = httpx.post(nemotron_server + "/asr",
+                       params={"model": "small", "diarize": "true", "output_format": fmt},
+                       files={"audio_file": ("a.wav", _wav(6.0), "audio/wav")}, timeout=60)
+        assert r.status_code == 200, r.text
+        assert "[SPEAKER_" in r.json()[fmt]
 
 
 def test_the_request_speakr_sends_at_startup(server):

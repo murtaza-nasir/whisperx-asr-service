@@ -198,9 +198,41 @@ Jobs are kept across a restart of the container. A finished job stays fetchable 
                   "max_async_jobs": 16}}
 ```
 
-`/health` also reports `jobs` with the counts of jobs known, active, queued and running. Queue state for deciding whether to submit is in the existing `admission` block.
+`/health` also reports `jobs` with the counts of jobs known, active, queued and running, and `diarization_backend` (`pyannote` or `nemotron`, the backend selected with `DIARIZE_BACKEND`). Queue state for deciding whether to submit is in the existing `admission` block.
 
 ### Advanced Speaker Diarization Features
+
+#### Diarization Backends
+
+`DIARIZE_BACKEND` selects the backend at startup (default `pyannote`; restart to
+change it; an unknown value fails startup). Nemotron is fully opt-in; unset or
+`pyannote` keeps the traditional pyannote backend unchanged:
+
+| Backend | Model | `HF_TOKEN` | Speaker count | Embeddings |
+|---|---|---|---|---|
+| `pyannote` (default) | `pyannote/speaker-diarization-community-1` | Required, plus the three model agreements | `num_speakers`, `min_speakers`, `max_speakers` | 256-dimensional `speaker_embeddings` |
+| `nemotron` | `nvidia/Nemotron-3-Diarization` (OpenMDW 1.1) | Not required | Automatic, up to 8 speakers; hints are ignored with a warning | Not available |
+
+With `nemotron`, requesting `return_speaker_embeddings=true` returns HTTP 200
+with `"diarization": {"status": "ok"}` and without the `speaker_embeddings`
+field. The response shape is otherwise unchanged, including `diarization`,
+`X-Diarization-Status`, `DIARIZE_ON_ERROR`, `DIARIZE_FILL_NEAREST` and
+`RESEGMENT_BY_SPEAKER`. In simple mode the model loads on first use; in Ray
+Serve mode it is preloaded at startup.
+
+Clients that require `speaker_embeddings` in the response must use `pyannote`.
+Speakr v0.12.4 and later can compute local speaker embeddings on the Speakr
+server (CAM++, CPU, off by default) for diarized recordings whose service
+returns none; see Speakr's model configuration guide for
+`local_speaker_embeddings`. Local embeddings require at least 15 seconds of
+solo speech per speaker in the recording, have their own voice space and do
+not match profiles built with WhisperX embeddings. In Speakr,
+`ASR_RETURN_SPEAKER_EMBEDDINGS` is a client setting and Nemotron ignores it
+either way: `true` and `false` both receive no `speaker_embeddings` field.
+Setting it to `false` or leaving it unset avoids Speakr's startup
+voice-embedding canary warning (it expected an embedding reference) and
+removes `SPEAKER_EMBEDDINGS` from the connector capabilities; with `true`,
+transcription, speaker labels and local embeddings still work.
 
 #### Exact Speaker Count
 
@@ -211,7 +243,7 @@ curl -X POST "http://localhost:9000/asr?num_speakers=2&diarize=true" \
   -F "audio_file=@interview.mp3"
 ```
 
-This overrides `min_speakers` and `max_speakers` and typically provides better accuracy than range-based detection.
+This overrides `min_speakers` and `max_speakers` and typically provides better accuracy than range-based detection. With `DIARIZE_BACKEND=nemotron` the speaker count is automatic (up to 8) and these parameters are ignored with a warning.
 
 #### Exclusive Speaker Diarization
 
@@ -224,7 +256,7 @@ This service automatically uses **exclusive speaker diarization** when available
 
 #### Tuning Diarization Hyperparameters
 
-When speakers are merged into a single label, or short back-and-forth turns are missed, the pyannote community-1 pipeline can be tuned through environment variables. These are unset by default, so the service runs with the model's published defaults unless you opt in. The pipeline's full default parameter schema is logged at startup; for community-1 it is `{'segmentation': {'min_duration_off': 0.0}, 'clustering': {'threshold': 0.6, 'Fa': 0.07, 'Fb': 0.8}}`.
+When speakers are merged into a single label, or short back-and-forth turns are missed, the pyannote community-1 pipeline (the default backend) can be tuned through environment variables. These are unset by default, so the service runs with the model's published defaults unless you opt in. The pipeline's full default parameter schema is logged at startup; for community-1 it is `{'segmentation': {'min_duration_off': 0.0}, 'clustering': {'threshold': 0.6, 'Fa': 0.07, 'Fb': 0.8}}`.
 
 | Variable | Effect | Typical values |
 |----------|--------|----------------|

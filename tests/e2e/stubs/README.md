@@ -23,6 +23,11 @@ What they do:
   `min_speakers` and `max_speakers`, and with `return_embeddings=True` returns
   a fixed, normalised 256-dimensional embedding per speaker. The same speaker
   index always gets the same embedding.
+- `transformers` provides `AutoProcessor` and
+  `AutoModelForAudioFrameClassification` for the Nemotron-3-Diarization
+  backend: the processor accepts the audio array at 16 kHz and
+  `extract_speaker_dict()` returns deterministic turns alternating speakers
+  every 5 seconds, numbered from 0 by first arrival.
 - `torch` provides only what the app touches: `torch.cuda.*` (no GPU) and
   `torch.device`.
 

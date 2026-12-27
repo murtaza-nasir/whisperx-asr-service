@@ -43,6 +43,8 @@ from app.pipeline import (
     validate_language,
     list_available_models,
     describe_model_settings,
+    describe_diarization_backend,
+    DIARIZE_BACKEND,
     DiarizationError,
     _env_int,
     _whisper_models as loaded_models,
@@ -127,6 +129,7 @@ RAY_TMPDIR = os.getenv("RAY_TMPDIR") or ""
 # Model names are resolved by app.pipeline.resolve_model_name, shared with
 # the simple-mode endpoints.
 logger.info(f"Models: {describe_model_settings()}")
+logger.info(describe_diarization_backend())
 logger.info(f"API key: {auth.describe()}")
 
 def _build_available_models():
@@ -292,6 +295,7 @@ class ASRIngress:
                 "loaded_models": self._stage_models,
                 "serve_mode": "ray",
                 "pipeline_strategy": PIPELINE_STRATEGY,
+                "diarization_backend": DIARIZE_BACKEND,
                 "reasons": reasons,
                 "stages": stages,
                 "resources": resources,

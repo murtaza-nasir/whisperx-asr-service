@@ -11,6 +11,7 @@
 
 **New**
 
+- **Nemotron diarization:** speakers can be labeled with NVIDIA Nemotron-3-Diarization by setting `DIARIZE_BACKEND=nemotron`. No Hugging Face token is required. Speaker embeddings are not available with this model. The default is still pyannote. See [Diarization Backend](docs/configuration.md#diarization-backend).
 - `model` is now optional on the `/v1` endpoints. Without it, the default model of the server is used.
 
 **Fixes**

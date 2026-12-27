@@ -45,15 +45,17 @@ curl http://localhost:9000/health
 curl -X POST http://localhost:9000/asr -F "audio_file=@your_audio.mp3"
 ```
 
-## Hugging Face token (required for diarization)
+## Hugging Face token (required for default diarization)
 
-Speaker diarization needs a Hugging Face token and acceptance of three model agreements:
+The default pyannote diarization backend needs a Hugging Face token and acceptance of three model agreements. It is always used unless the fully opt-in Nemotron backend is enabled with `DIARIZE_BACKEND=nemotron`; Nemotron needs no token and no model agreements:
 
 1. https://huggingface.co/pyannote/speaker-diarization-community-1
 2. https://huggingface.co/pyannote/segmentation-3.0
 3. https://huggingface.co/pyannote/speaker-diarization-3.1
 
 Generate a read token at https://huggingface.co/settings/tokens and pass it as `HF_TOKEN`.
+
+With `DIARIZE_BACKEND=nemotron`, an existing `HF_TOKEN` can stay in `.env`; it is not used. Nemotron detects up to 8 speakers automatically, ignores speaker-count hints and returns no `speaker_embeddings`. Speakr v0.12.4 and later can compute local speaker embeddings on the Speakr server (CAM++, CPU, off by default) for diarized recordings whose service returns none; enable `local_speaker_embeddings` in Speakr's Admin -> System settings. A speaker needs at least 15 seconds of solo speech in a recording to get a local embedding, and Speakr end-to-end wait times were comparable to pyannote in live tests because `/jobs` polling every 15 s, summary generation and local embedding CPU cost can hide the direct ASR savings. In Speakr, `ASR_RETURN_SPEAKER_EMBEDDINGS` is ignored by Nemotron either way (`true` or `false`, no `speaker_embeddings`); setting it to `false` avoids Speakr's startup voice-embedding canary warning and removes `SPEAKER_EMBEDDINGS` from the advertised capabilities.
 
 ## Endpoints
 
@@ -81,7 +83,8 @@ Common environment variables. Full reference: https://github.com/murtaza-nasir/w
 | `DEVICE` | `cuda` | `cuda` or `cpu` |
 | `COMPUTE_TYPE` | `float16` (cuda), `int8` (cpu) | Computation precision |
 | `BATCH_SIZE` | `16` (cuda), `2` (cpu) | Larger is faster, uses more memory |
-| `HF_TOKEN` | unset | Hugging Face token for diarization |
+| `HF_TOKEN` | unset | Hugging Face token for the default pyannote diarization backend |
+| `DIARIZE_BACKEND` | `pyannote` | `pyannote` or `nemotron` (no token, up to 8 speakers, no embeddings), read at startup |
 | `API_KEY` | unset | Key required for requests, sent as `Authorization: Bearer <key>` or `X-API-Key: <key>` |
 | `PRELOAD_MODEL` | unset (no preload) | Model to load on startup. The examples set `large-v3`. |
 | `DEFAULT_MODEL` | `PRELOAD_MODEL`, else `large-v3` | Model for requests that name none |
