@@ -148,11 +148,12 @@ def test_openai_endpoint_accepts_every_listed_model(client_for, model, expected)
     assert seen["openai"] == expected
 
 
-def test_openai_endpoint_rejects_unknown_models(client_for):
+@pytest.mark.parametrize("path", ["/v1/audio/transcriptions", "/v1/audio/translations"])
+def test_openai_endpoint_rejects_unknown_models(client_for, path):
     client, _ = client_for()
-    r = client.post("/v1/audio/transcriptions", data={"model": "large-v4"},
+    r = client.post(path, data={"model": "large-v4"},
                     files={"file": ("a.wav", io.BytesIO(b"RIFF0000WAVE"), "audio/wav")})
-    assert r.status_code == 400
+    assert r.status_code == 400, r.text
     assert r.json()["error"]["param"] == "model"
 
 
@@ -176,11 +177,21 @@ def _assert_envelope(r, param):
     assert "code" in error
 
 
+# An empty or omitted model is not an error: resolve_model_name falls back
+# to the server default model, on both OpenAI endpoints.
+@pytest.mark.parametrize("path", ["/v1/audio/transcriptions", "/v1/audio/translations"])
+@pytest.mark.parametrize("model", [None, "", "   "])
+def test_openai_empty_or_missing_model_uses_the_server_default(client_for, path, model):
+    client, seen = client_for(PRELOAD_MODEL="")
+    data = {} if model is None else {"model": model}
+    r = client.post(path, data=data, files=_file())
+    assert r.status_code == 200, r.text
+    assert r.json() == {"text": "hi"}
+    assert seen["openai"] == "large-v3"
+
+
 # RequestValidationError is raised before the handler runs, so these failed
 # with FastAPI's own 422 {"detail": [...]} instead of the OpenAI envelope.
-def test_openai_missing_model_uses_error_envelope(client_for):
-    client, _ = client_for()
-    _assert_envelope(client.post("/v1/audio/transcriptions", files=_file()), "model")
 
 
 def test_openai_invalid_response_format_uses_error_envelope(client_for):
@@ -202,12 +213,6 @@ def test_openai_missing_file_uses_error_envelope(client_for):
     client, _ = client_for()
     _assert_envelope(client.post("/v1/audio/transcriptions",
                                  data={"model": "whisper-1"}), "file")
-
-
-@pytest.mark.parametrize("path", ["/v1/audio/transcriptions", "/v1/audio/translations"])
-def test_openai_missing_model_uses_error_envelope_on_both_routers(client_for, path):
-    client, _ = client_for()
-    _assert_envelope(client.post(path, files=_file()), "model")
 
 
 def test_asr_validation_stays_on_fastapi_422(client_for):
