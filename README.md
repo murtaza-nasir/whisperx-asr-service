@@ -33,7 +33,7 @@ A simple ASR API service powered by WhisperX for transcription with speaker diar
 - **Single-operator service**: There are no user accounts, roles or quotas per client. An [API key](#api-key) is optional.
 - **No access control by default**: No API key is required, and port 9000 is published on all host interfaces. See [Security Notes](#security-notes) before use outside a trusted network.
 - **Global limits**: The queue and admission limits apply to the service as a whole and not to each client.
-- **GPU recommended, not required**: ~5GB VRAM is sufficient for the large models. For use without a GPU, set `DEVICE=cpu`, `COMPUTE_TYPE=int8` and `BATCH_SIZE=1` or `2`, and remove the GPU reservation from the Compose file. Transcription on a CPU is slow, and only the tiny, base and small models are practical.
+- **GPU recommended, not required**: ~5GB VRAM is sufficient for the large models. For use without a GPU, remove the GPU reservation from the Compose file and leave `DEVICE`, `COMPUTE_TYPE` and `BATCH_SIZE` unset. The CPU is then used, with `int8` and a batch size of 2. Transcription on a CPU is slow, and only the tiny, base and small models are practical.
 - **File size limits**: Large audio files (>1GB) can cause out-of-memory errors
 - **VRAM usage**: Memory consumption increases with file size and diarization
 - **Breaking changes**: These are possible in 0.x releases. Pin the version you run and read the release notes before upgrading.
@@ -869,7 +869,7 @@ python tests/stress_test.py --no-diarize
 python tests/stress_test.py --files-dir /path/to/audio
 ```
 
-Place `.mp3` files in the `testfiles/` directory (gitignored), or point `--files-dir` at another directory containing `.mp3` files. The default remains `testfiles/`. The report shows per-request latency, throughput in requests/minute, and the speedup from concurrent execution. See `tests/README.md` for full details.
+Place `.mp3` files in the `testfiles/` directory (gitignored), or give another directory with `--files-dir`. The report shows per-request latency, throughput in requests/minute, and the speedup from concurrent execution. See `tests/README.md` for full details.
 
 ## License
 

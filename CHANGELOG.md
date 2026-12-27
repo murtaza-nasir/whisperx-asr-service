@@ -4,14 +4,20 @@
 
 **Upgrade notes**
 
-- `MAX_QUEUE_SIZE` now takes effect in simple mode (breaking change): in a burst of more than 32 waiting synchronous requests (the default; requests already running do not count), further requests are refused at once with a retryable 503 (`queue_full`) instead of waiting without bound. Set `MAX_QUEUE_SIZE=0` (or a negative value) to restore the previous unbounded behaviour. Asynchronous jobs are unchanged: they are exempt, as before, and remain bounded by `MAX_ASYNC_JOBS`. Ray Serve mode is unchanged.
+- `MAX_QUEUE_SIZE` is now applied in simple mode. When 32 requests are waiting (the default), further requests are refused with 503 and a `Retry-After` header. They waited without a limit before. With `MAX_QUEUE_SIZE=0`, there is no limit.
+- An upload that is not valid audio is now refused with 400 on `/asr` and `/v1`. The status was 500 before.
+- For `output_format=text` on `/asr`, `word_timestamps` is now `false` by default, and the response is faster. The defaults of the other formats are unchanged.
+- In the new Compose files, `DEVICE`, `COMPUTE_TYPE` and `BATCH_SIZE` have no fixed defaults. Without a value for `DEVICE`, the CPU is used when no GPU is available, and a warning is written to the log. Requests failed before.
+
+**New**
+
+- `model` is now optional on the `/v1` endpoints. Without it, the default model of the server is used.
+
 **Fixes**
 
-- **Malformed numeric settings no longer stop the service at startup:** a non-numeric value for `GPU_CONCURRENCY`, `QWEN3_CHUNK_SECONDS`, `EXTERNAL_ASR_CHUNK_SECONDS` or `EXTERNAL_ASR_TIMEOUT_SECONDS`, or for a Ray Serve batch size, batch wait timeout, replica count or GPU fraction, now logs a warning naming the setting and falls back to its default. Values that are too small are clamped instead (`GPU_CONCURRENCY`, the chunk and timeout settings, the batch sizes and the replica counts to at least 1, and the batch wait timeouts to at least 0), and GPU fractions outside (0, 1] fall back to their default (0.5, 0.3 and 0.2). This stops a malformed Ray value from crashing the import with a cryptic error. The trade-off is that a typo now degrades to the default with a warning instead of failing fast, consistent with simple mode, which already behaved this way. Valid values behave exactly as before.
-- On `POST /asr`, `word_timestamps` now defaults to `false` for `output_format=text` (and for the deprecated `output=text`), so a plain text request skips word alignment unless `word_timestamps=true` is sent. The default remains `true` for `json`, `srt`, `vtt` and `tsv`, and an explicit `word_timestamps=false` still turns it off there.
-**Fixes**
-
-- **Diarization with no training embeddings:** pyannote.audio is pinned to 4.0.7 in both Dockerfiles, and a temporary build-time patch gives that case a finite zero centroid instead of the mean of an empty array, which produced warnings and a centroid of NaN values. The patch and the pin are removed together once upstream ships its own guard for the empty case. A single embedding keeps the existing mean, and the hard and soft cluster assignments are unchanged.
+- **Malformed settings:** a setting with an invalid number or an unknown value is now replaced by its default, with a warning in the log. Some of these values prevented the start of the service before.
+- **Retention of job results:** with the Compose files, results were deleted after 24 hours even when `JOB_TTL_SECONDS` was longer. `JOB_RESULT_TTL_SECONDS` now has the value of `JOB_TTL_SECONDS` by default.
+- **Speakers without enough speech:** the embedding of such a speaker was a list of empty values. It is now left out of `speaker_embeddings`, and the numpy warnings are no longer written to the log.
 
 ### v0.6.0 (2026-12-24)
 

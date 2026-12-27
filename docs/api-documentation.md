@@ -15,7 +15,7 @@ Once running, visit http://localhost:9000/docs for interactive API documentation
 | `initial_prompt` | String | None | Context or spelling guide to steer the model |
 | `hotwords` | String | None | Comma-separated words to bias transcription toward |
 | `output_format` | String | `json` | Output format: `json`, `text`, `srt`, `vtt`, `tsv` |
-| `word_timestamps` | Boolean | `true`, or `false` for `text` output | Return word-level timestamps. When omitted, plain text output skips word alignment; set `word_timestamps=true` to request it anyway |
+| `word_timestamps` | Boolean | `true`, or `false` for `text` output | Return word-level timestamps. Without them, no word alignment is run, and the response is faster |
 | `diarize` | Boolean | `true` | Enable speaker diarization |
 | `num_speakers` | Integer | Auto | Exact number of speakers (if known, overrides min/max) |
 | `min_speakers` | Integer | Auto | Minimum number of speakers |
