@@ -47,7 +47,9 @@ from app.pipeline import (
 from app.queue import run_in_queue
 from app import metrics as prom_metrics
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
-from app.audio_io import UploadTooLarge, load_pcm
+from app.audio_io import (
+    UploadTooLarge, AudioDecodeError, DECODE_ERROR_MESSAGE, load_pcm,
+)
 from app.request_flow import admitted_job, busy_response, too_large_response
 
 logger = logging.getLogger(__name__)
@@ -370,6 +372,16 @@ async def process_audio(
     except AdmissionRejected as e:
         prom_metrics.ADMISSION_REJECTIONS.labels(reason=e.reason).inc()
         return busy_response(e, openai=True)
+
+    except AudioDecodeError as e:
+        logger.warning(f"Audio decode failed: {e}")
+        return create_openai_error(
+            400,
+            DECODE_ERROR_MESSAGE,
+            error_type="invalid_request_error",
+            param="file",
+            code="decode_failed",
+        )
 
     except Exception as e:
         logger.error(f"OpenAI-compat error: {str(e)}", exc_info=True)

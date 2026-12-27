@@ -52,7 +52,9 @@ from app import metrics as prom_metrics
 import app.health as health_mod
 import app.openai_compat as openai_compat
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
-from app.audio_io import JOB_DIR, UploadTooLarge, AudioDecodeError
+from app.audio_io import (
+    JOB_DIR, UploadTooLarge, AudioDecodeError, DECODE_ERROR_MESSAGE,
+)
 import app.jobs as jobs_mod
 from app.response_format import OUTPUT_FORMATS, format_asr_response
 from app.job_runner import (
@@ -409,7 +411,8 @@ class ASRIngress:
                 return too_many_response(e, self._admission.retry_after())
             except AudioDecodeError as e:
                 metric_status = "http_400"
-                raise HTTPException(status_code=400, detail=str(e))
+                logger.warning(f"Audio decode failed: {e}")
+                raise HTTPException(status_code=400, detail=DECODE_ERROR_MESSAGE)
             body = self._jobs.snapshot(job, deduplicated=deduplicated)
             body["poll_after_seconds"] = poll_after(job)
             code = 200 if deduplicated else 202
@@ -435,8 +438,12 @@ class ASRIngress:
         Off unless JOBS_LIST_ENABLED is set: a listing would make job ids
         enumerable, and an id is the only gate on its transcript.
         """
-        if not jobs_mod.async_jobs_enabled() or not jobs_mod.jobs_list_enabled():
+        if not jobs_mod.async_jobs_enabled():
             return disabled_response()
+        if not jobs_mod.jobs_list_enabled():
+            return disabled_response(
+                "Job listing is disabled (JOBS_LIST_ENABLED=false)."
+            )
         self._jobs.store.forget_expired()
         return {
             "jobs": [self._jobs.snapshot(j) for j in self._jobs.store.list()[:limit]],
@@ -700,6 +707,10 @@ class ASRIngress:
             metric_status = "http_503"
             prom_metrics.ADMISSION_REJECTIONS.labels(reason=e.reason).inc()
             return busy_response(e)
+        except AudioDecodeError as e:
+            metric_status = "http_400"
+            logger.warning(f"Audio decode failed: {e}")
+            raise HTTPException(status_code=400, detail=DECODE_ERROR_MESSAGE)
         except _UNAVAILABLE_ERRORS as e:
             metric_status = "http_503"
             logger.error(f"Transcription unavailable: {type(e).__name__}: {e}")
@@ -927,6 +938,11 @@ class ASRIngress:
         except AdmissionRejected as e:
             prom_metrics.ADMISSION_REJECTIONS.labels(reason=e.reason).inc()
             return busy_response(e, openai=True)
+        except AudioDecodeError as e:
+            logger.warning(f"Audio decode failed: {e}")
+            return create_openai_error(
+                400, DECODE_ERROR_MESSAGE, param="file", code="decode_failed",
+            )
         except _UNAVAILABLE_ERRORS as e:
             logger.error(f"OpenAI-compat unavailable: {type(e).__name__}: {e}")
             return unavailable_response(f"{type(e).__name__}: {e}", openai=True)

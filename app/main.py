@@ -49,7 +49,9 @@ from app.queue import run_in_queue, get_queue_metrics
 from app import metrics as prom_metrics
 import app.health as health_mod
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
-from app.audio_io import JOB_DIR, UploadTooLarge, AudioDecodeError, load_pcm
+from app.audio_io import (
+    JOB_DIR, UploadTooLarge, AudioDecodeError, DECODE_ERROR_MESSAGE, load_pcm,
+)
 import app.jobs as jobs_mod
 from app.job_runner import (
     JobManager,
@@ -366,6 +368,10 @@ async def transcribe_audio(
         metric_status = "http_503"
         prom_metrics.ADMISSION_REJECTIONS.labels(reason=e.reason).inc()
         return busy_response(e)
+    except AudioDecodeError as e:
+        metric_status = "http_400"
+        logger.warning(f"Audio decode failed: {e}")
+        raise HTTPException(status_code=400, detail=DECODE_ERROR_MESSAGE)
     except DiarizationError as e:
         logger.error(f"Transcription error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -461,7 +467,8 @@ async def submit_job(
         prom_metrics.ADMISSION_REJECTIONS.labels(reason="too_many_jobs").inc()
         return too_many_response(e, get_controller().retry_after())
     except AudioDecodeError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        logger.warning(f"Audio decode failed: {e}")
+        raise HTTPException(status_code=400, detail=DECODE_ERROR_MESSAGE)
     body = manager.snapshot(job, deduplicated=deduplicated)
     body["poll_after_seconds"] = poll_after(job)
     code = 200 if deduplicated else 202
@@ -476,8 +483,12 @@ async def list_jobs(limit: int = Query(50, ge=1, le=500)):
     Off unless JOBS_LIST_ENABLED is set: a listing would make job ids
     enumerable, and an id is the only gate on its transcript.
     """
-    if not jobs_mod.async_jobs_enabled() or not jobs_mod.jobs_list_enabled():
+    if not jobs_mod.async_jobs_enabled():
         return disabled_response()
+    if not jobs_mod.jobs_list_enabled():
+        return disabled_response(
+            "Job listing is disabled (JOBS_LIST_ENABLED=false)."
+        )
     manager = get_jobs()
     manager.store.forget_expired()
     return {
