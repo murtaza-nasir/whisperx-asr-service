@@ -61,11 +61,10 @@ def test_backend_names_are_normalised(fresh, monkeypatch, value, expected):
     assert p.DIARIZE_BACKEND == expected
 
 
-def test_unknown_backend_fails_startup_with_a_clear_error(fresh, monkeypatch):
-    with pytest.raises(ValueError) as err:
-        _fresh(fresh, monkeypatch, DIARIZE_BACKEND="sortformer")
-    message = str(err.value)
-    assert "sortformer" in message and "pyannote" in message and "nemotron" in message
+def test_an_unknown_backend_is_replaced_by_pyannote_with_a_warning(fresh, monkeypatch, caplog):
+    p = _fresh(fresh, monkeypatch, DIARIZE_BACKEND="sortformer")
+    assert p.DIARIZE_BACKEND == "pyannote"
+    assert "DIARIZE_BACKEND='sortformer'" in caplog.text
 
 
 def test_startup_log_names_the_backend_and_its_capabilities(fresh, monkeypatch, caplog):

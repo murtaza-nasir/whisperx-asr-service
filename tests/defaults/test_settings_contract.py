@@ -153,6 +153,8 @@ CONTRACT = [
        "empty -> default"),
     _c("DIARIZE_ON_ERROR", "flag", "flag", "unset-like", "enum-fallback", "all",
        "unknown value warns and falls back to flag (the pre-existing pattern)"),
+    _c("DIARIZE_BACKEND", "pyannote", "", "unset-like", "enum-fallback", "all",
+       "unknown value warns and falls back to pyannote"),
     # Idle eviction and pipeline flags
     _c("MODEL_KEEP_ALIVE_SECONDS", "0", "0", "off-at-zero", "fallback-default", "all",
        "<= 0 disables idle eviction entirely"),

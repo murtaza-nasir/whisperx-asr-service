@@ -23,16 +23,8 @@ COMPUTE_TYPE=float16
 # 16 for 8GB VRAM, 32+ for high-end GPUs, 1-2 on CPU
 BATCH_SIZE=16
 
-# Hugging Face token for the default pyannote diarization backend. Not needed
-# with DIARIZE_BACKEND=nemotron.
+# Hugging Face token for diarization
 HF_TOKEN=hf_xxx...
-
-# Diarization backend (optional, default pyannote). pyannote requires
-# HF_TOKEN and returns speaker embeddings; nemotron needs no token (an
-# existing HF_TOKEN is not used), detects up to 8 speakers automatically,
-# ignores speaker-count hints and does not return speaker embeddings. Read
-# at startup; restart to change it. See "Diarization Backend" below.
-# DIARIZE_BACKEND=pyannote
 
 # Model preloading (optional, reduces first-request latency). Leave empty
 # to load models on first use; requests that name no model then use
@@ -110,214 +102,15 @@ MODEL_EVICTION_INTERVAL_SECONDS=60
 
 ### Diarization Backend
 
-`DIARIZE_BACKEND` selects the diarization backend at startup. Accepted values
-are `pyannote` (default when unset or empty) and `nemotron`; names are
-case-insensitive. The backend is fixed for the lifetime of the process: a
-change requires a restart, and an unknown value fails startup with a clear
-error. Nemotron is fully opt-in: unless `DIARIZE_BACKEND=nemotron` is set, the
-service always uses the traditional pyannote backend with unchanged
-behaviour.
+The diarization model is selected with `DIARIZE_BACKEND`. The container must be recreated after a change. The model in use is shown as `diarization_backend` in `/health`.
 
 | | `pyannote` (default) | `nemotron` |
 |---|---|---|
-| Model | `pyannote/speaker-diarization-community-1` | `nvidia/Nemotron-3-Diarization` (OpenMDW 1.1) |
-| Hugging Face token | `HF_TOKEN` required, plus the three model agreements | Not required and not used; an existing `HF_TOKEN` can stay in `.env` |
-| Speaker count | Automatic, or `num_speakers`/`min_speakers`/`max_speakers` | Automatic, up to 8 speakers; speaker-count hints are ignored |
-| Speaker embeddings | 256-dimensional `speaker_embeddings` | **Not available**; omitted from the response |
-| Diarization tuning | `DIARIZE_CLUSTERING_THRESHOLD`, `DIARIZE_MIN_DURATION_OFF`, `DIARIZE_PARAM_OVERRIDES` | Not applicable |
-| Out-of-memory retry | Retries with smaller batches | Single attempt |
-| Memory (project tests, ASR model `small`) | Baseline | About 360-400 MB more PyTorch-allocated VRAM than pyannote; model download about 397 MB |
-| Startup preload in Ray mode | With `HF_TOKEN`, as before | Without a token |
-
-The default, `pyannote`, keeps all current behaviour, including
-`speaker_embeddings` (256 dimensions), `HF_TOKEN` and the three model
-agreements, speaker-count hints, the `DIARIZE_*` tuning variables and
-out-of-memory retries with smaller batches.
-
-`nemotron` runs NVIDIA Nemotron-3-Diarization in process through Transformers
-(`AutoProcessor` and `AutoModelForAudioFrameClassification`). It needs no
-`HF_TOKEN` and no model agreement acceptance; if `HF_TOKEN` is already set in
-`.env`, leave it there: the Nemotron backend does not use it. The weights
-(about 397 MB) download to the Hugging Face cache on first use. In simple mode
-the backend loads on first use; in Ray Serve mode it is preloaded at startup
-without requiring a token. `DIARIZE_ON_ERROR`, `DIARIZE_FILL_NEAREST` and
-`RESEGMENT_BY_SPEAKER` apply to both backends; output formats, headers and the
-rest of the response shape are unchanged.
-
-**`nemotron` does not return speaker embeddings.** Only the default pyannote
-backend produces embeddings. With `DIARIZE_BACKEND=nemotron`,
-`return_speaker_embeddings=true` still returns HTTP 200 with
-`"diarization": {"status": "ok"}`, but the `speaker_embeddings` field is
-absent from the `/asr` response and from asynchronous job results. No empty or
-zero vectors are returned. An informational message is logged once per
-process, then at debug level:
-
-```
-Speaker embeddings are not available with DIARIZE_BACKEND=nemotron; the response will omit speaker_embeddings
-```
-
-**`nemotron` does not use a speaker count from the request.** It detects the
-number of speakers automatically, up to 8. `num_speakers`, `min_speakers` and
-`max_speakers` are accepted but ignored, and the request returns HTTP 200. A
-warning naming the ignored hints is logged once per process, then at debug
-level:
-
-```
-DIARIZE_BACKEND=nemotron ignores speaker-count hints (num_speakers=2); the model detects up to 8 speakers automatically
-```
-
-Clients that need embeddings in the ASR response for speaker identification,
-voice profiles or matching speakers across requests, or that need to supply a
-known speaker count, must keep `DIARIZE_BACKEND=pyannote`. Speakr v0.12.4 and
-later can compute local speaker embeddings on the Speakr server (CAM++, CPU)
-for diarized recordings whose service returns no embeddings; see
-[Speakr and local speaker embeddings](#speakr-and-local-speaker-embeddings).
-
-#### Choosing a Backend
-
-- **No Hugging Face account or token:** use `nemotron`. No model agreements
-  are needed, and an existing `HF_TOKEN` stays in `.env` unused.
-- **Speaker-labelled transcripts only:** `nemotron` is faster for direct
-  `/asr` requests in project tests. With ASR model `small`, diarization
-  overhead was 2.2x to 5.3x lower and direct `/asr` request time with
-  `diarize=true` was 10% to 32% lower on clips from 30 s to 9 min. In the
-  labelled multi-speaker evaluation it had lower diarization error on 10 of 11
-  clips (21.8% vs 24.2% micro DER against pyannote automatic; pyannote had
-  lower DER on one AMI meeting, 30.0% vs 31.0%) and exact speaker counts on
-  11 of 11 clips (10/11 for pyannote automatic). Both backends still had high
-  error on overlapping speech. Through Speakr, `/jobs` polling every 15 s,
-  summary generation and local embedding extraction can mask these direct ASR
-  savings; see [Speakr and local speaker embeddings](#speakr-and-local-speaker-embeddings).
-- **Speaker embeddings in the ASR response, existing WhisperX voice profiles
-  or speaker matching:** use `pyannote`. This is the main capability
-  difference: `nemotron` has no embeddings. Speakr v0.12.4 and later can
-  compute local speaker embeddings on the Speakr server when the service
-  returns none; see below.
-- **Known speaker count or clustering tuning:** use `pyannote`. Nemotron is
-  automatic-only and its clustering is not tunable through the `DIARIZE_*`
-  variables.
-- **Tight GPU memory:** pyannote used about 360-400 MB less PyTorch-allocated
-  VRAM in project tests (about 397 MB of model weights plus runtime overhead
-  on first use for Nemotron). Check headroom before choosing Nemotron on a
-  small card.
-
-These numbers come from one GPU host and are indicative; actual latency and
-memory depend on the GPU, ASR model and workload.
-
-#### Speakr and local speaker embeddings
-
-Speakr v0.12.4 (2026-12-16) and later can compute speaker embeddings on the
-Speakr server when the transcription service returns none. The published
-Speakr images include the CAM++ model and the `sherpa-onnx` package; the
-embeddings run on the CPU and have 192 dimensions. The option is off by
-default and applies to all users of the instance.
-
-Enable it in **Admin -> System settings** (`local_speaker_embeddings`) or set
-`LOCAL_SPEAKER_EMBEDDINGS=true` in Speakr's `.env`; a saved System Setting
-overrides the environment variable. `ASR_RETURN_SPEAKER_EMBEDDINGS` is a Speakr
-setting, not a WhisperX variable. Nemotron ignores it either way: whether
-Speakr requests embeddings (`true`) or not (`false`), the response has no
-`speaker_embeddings` field. With `DIARIZE_BACKEND=nemotron`, setting
-`ASR_RETURN_SPEAKER_EMBEDDINGS=false` (or leaving it unset) avoids Speakr's
-startup voice-embedding canary warning (`Voice embedding check could not run:
-expected exactly one speaker in the canary, got 0`, where `0` is the number of
-returned embeddings) and removes `SPEAKER_EMBEDDINGS` from Speakr's advertised
-capabilities. With `true`, transcription, speaker labels and local embeddings
-still work.
-
-Local embeddings use their own voice space. Profiles built with WhisperX
-embeddings do not match local embeddings, and Speakr's documentation reports
-weaker cross-recording recognition than WhisperX embeddings (17 of 20 known
-speakers suggested vs 20 of 20 in its test). A speaker needs at least 15
-seconds of solo (non-overlapping) speech in the recording to get a local
-embedding (`VOICE_PROFILE_MIN_SPEECH_SECONDS`, 15 s by default); speakers
-with less solo speech get no local embedding for that recording. Voice
-embeddings are biometric data; review Speakr's privacy notes before enabling
-the option. For existing WhisperX voice profiles or stronger recognition,
-keep the default `pyannote` backend.
-
-End-to-end Speakr wait times were comparable between backends in live tests:
-`/jobs` polling every 15 s, summary generation and the CPU cost of local
-embeddings (about 0.4-1.4 s vs 0.01-0.03 s to store pyannote's native
-embeddings in the tested clips) can hide the direct ASR savings.
-
-#### Default Pyannote Backend
-
-`pyannote` is used when `DIARIZE_BACKEND` is unset or empty. It requires
-`HF_TOKEN` and the three model agreements. Check the active backend and run a
-request with speaker embeddings and a known speaker count:
-
-```bash
-curl -s http://localhost:9000/health | jq -c '{status, diarization_backend}'
-# {"status":"healthy","diarization_backend":"pyannote"}
-
-curl -X POST "http://localhost:9000/asr?model=small&diarize=true&return_speaker_embeddings=true&num_speakers=2&output_format=json" \
-  -F "audio_file=@meeting.mp3"
-# HTTP 200; "speaker_embeddings" maps each SPEAKER_xx to a 256-dimensional vector
-```
-
-Speaker subtitles work the same way:
-
-```bash
-curl -X POST "http://localhost:9000/asr?model=small&diarize=true&output_format=srt" \
-  -F "audio_file=@meeting.mp3"
-# returns {"srt": "...[SPEAKER_00] ..."}
-```
-
-#### Enabling Nemotron
-
-Add the setting to `.env` and restart the container. If `HF_TOKEN` is already
-present, leave it as it is; Nemotron does not need or use it.
-
-```ini
-DIARIZE_BACKEND=nemotron
-```
-
-Compose forwards the variable. Check the active backend and run a request:
-
-```bash
-curl -s http://localhost:9000/health | jq -c '{status, diarization_backend}'
-# {"status":"healthy","diarization_backend":"nemotron"}
-
-curl -X POST "http://localhost:9000/asr?model=small&diarize=true&output_format=json" \
-  -F "audio_file=@meeting.mp3"
-```
-
-Speaker subtitles work the same way:
-
-```bash
-curl -X POST "http://localhost:9000/asr?model=small&diarize=true&output_format=srt" \
-  -F "audio_file=@meeting.mp3"
-# returns {"srt": "...[SPEAKER_00] ..."}
-```
-
-Requesting embeddings when they are unavailable documents the omission in the
-response and in the log:
-
-```bash
-curl -X POST "http://localhost:9000/asr?model=small&diarize=true&return_speaker_embeddings=true&output_format=json" \
-  -F "audio_file=@meeting.mp3"
-# HTTP 200; "diarization": {"status": "ok"}; no "speaker_embeddings" key
-```
-
-A request with speaker-count hints is accepted, but the automatic count is
-used:
-
-```bash
-curl -X POST "http://localhost:9000/asr?model=small&diarize=true&num_speakers=2&output_format=json" \
-  -F "audio_file=@meeting.mp3"
-# HTTP 200; num_speakers ignored, warning logged once per process
-```
-
-The startup log records the backend and its capabilities:
-
-```
-Diarization backend: nemotron (model: nvidia/Nemotron-3-Diarization, automatic speaker count up to 8, speaker embeddings unavailable, speaker-count hints ignored)
-```
-
-`/health` reports the active backend in the additive `diarization_backend`
-field. In Ray Serve mode the ingress logs the same description after logging
-is configured and workers log it during preload.
+| Model | `pyannote/speaker-diarization-community-1` | `nvidia/Nemotron-3-Diarization` |
+| Hugging Face token | Required | Not required |
+| Number of speakers | Detected, or given with `num_speakers`, `min_speakers` and `max_speakers` | Detected, at most 8; the three parameters are ignored |
+| Speaker embeddings | Returned with `return_speaker_embeddings=true` | Not available; `speaker_embeddings` is not in the response |
+| `DIARIZE_CLUSTERING_THRESHOLD`, `DIARIZE_MIN_DURATION_OFF`, `DIARIZE_PARAM_OVERRIDES` | Used | Not used |
 
 ### Model Defaults and Preloading
 
@@ -616,7 +409,7 @@ The Docker healthcheck fails on any status other than 200. An `unhealthy` contai
 | `WATCHDOG_SHM_FAILURES` | `4` | Consecutive checks with full `/dev/shm` before exit. |
 | `DIARIZE_ON_ERROR` | `flag` | `flag`: after a failed diarization, the transcript is still returned, without speakers, with `"diarization": {"status": "failed", "error": ...}` in the JSON and an `X-Diarization-Status: failed` header. `fail`: the request ends with a 500 error. |
 
-When diarization is requested, the JSON response of `/asr` has a `diarization` field (`"status"` is `ok`, `failed` or `unavailable` when `HF_TOKEN` is not set with the pyannote backend; the nemotron backend needs no token), and every output format has the `X-Diarization-Status` header. With pyannote, a CUDA out-of-memory error during diarization is retried after the GPU cache is freed; the nemotron backend runs a single attempt.
+When diarization is requested, the JSON response of `/asr` has a `diarization` field (`"status"` is `ok`, `failed` or `unavailable` when `HF_TOKEN` is not set for pyannote), and every output format has the `X-Diarization-Status` header. A CUDA out-of-memory error during diarization is retried once after the GPU cache is freed.
 
 #### Ray Serve Memory Layout
 

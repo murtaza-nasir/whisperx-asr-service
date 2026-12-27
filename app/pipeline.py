@@ -229,15 +229,14 @@ if DIARIZE_ON_ERROR not in ("flag", "fail"):
 # Diarization backend selection. "pyannote" (default) is the existing
 # community-1 pipeline. "nemotron" runs NVIDIA Nemotron-3-Diarization
 # offline through Transformers, in-process. The backend is fixed for the
-# lifetime of the process; restart to change it. An unknown value fails
-# startup instead of silently falling back.
+# lifetime of the process; restart to change it.
 DIARIZE_BACKENDS = ("pyannote", "nemotron")
 DIARIZE_BACKEND = (_env_or_none("DIARIZE_BACKEND") or "pyannote").lower()
 if DIARIZE_BACKEND not in DIARIZE_BACKENDS:
-    raise ValueError(
-        f"DIARIZE_BACKEND={DIARIZE_BACKEND!r} is not supported. "
-        "Accepted values: pyannote, nemotron (unset chooses pyannote)."
+    logger.warning(
+        f"DIARIZE_BACKEND={DIARIZE_BACKEND!r} is not pyannote or nemotron; using pyannote"
     )
+    DIARIZE_BACKEND = "pyannote"
 
 NEMOTRON_MODEL_ID = "nvidia/Nemotron-3-Diarization"
 NEMOTRON_MAX_SPEAKERS = 8
