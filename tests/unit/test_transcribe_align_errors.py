@@ -1,6 +1,7 @@
 """Transcription and alignment when something fails: smaller batches, the
 alignment status, and the language of the file."""
 
+import sys
 import types
 
 import numpy as np
@@ -130,3 +131,80 @@ def test_the_error_is_also_retried_when_an_earlier_request_ran_out_of_memory(fre
     assert p._transcribe_in_batches(Whisper(AFTER_OOM), AUDIO, {"batch_size": 2})["language"] == "de"
     with pytest.raises(RuntimeError, match="cudaErrorInvalidDevice"):
         p._transcribe_in_batches(Whisper(AFTER_OOM, AFTER_OOM), AUDIO, {"batch_size": 16})
+
+
+def provider_result():
+    words = [{"word": "a", "start": 0.0, "end": 0.5}, {"word": "b", "start": 0.6, "end": 1.0}]
+    return {
+        "language": "en",
+        "segments": [{"text": "a b", "start": 0.0, "end": 1.0,
+                      "words": [dict(w) for w in words]}],
+        "word_segments": list(words),
+        "_provider_words": True,
+    }
+
+
+def test_provider_words_skip_local_alignment_and_report_the_source(fresh, monkeypatch):
+    p = fresh()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("local aligner must not run")
+
+    monkeypatch.setattr(p, "load_align_model", forbidden)
+    monkeypatch.setattr(p.whisperx, "align", forbidden)
+    aligned = p.align(AUDIO, provider_result())
+    assert aligned["_alignment"] == {"status": "ok", "source": "provider"}
+    assert aligned["segments"][0]["words"][1]["word"] == "b"
+
+
+def test_the_qwen_setting_wins_over_provider_words(fresh, monkeypatch):
+    p = fresh()
+    calls = []
+    fake_qwen = types.ModuleType("app.qwen3_backend")
+
+    def fake_align(audio, res):
+        calls.append(res)
+        return {**res, "_aligned_by": "qwen"}
+
+    fake_qwen.align = fake_align
+    monkeypatch.setitem(sys.modules, "app.qwen3_backend", fake_qwen)
+    # `from app import qwen3_backend` reuses the package attribute when an
+    # earlier test imported the real module; replace it too so the fake
+    # wins regardless of test order.
+    import app as app_package
+
+    monkeypatch.setattr(app_package, "qwen3_backend", fake_qwen, raising=False)
+    res = dict(provider_result(), _qwen_align=True)
+    aligned = p._align_once(AUDIO, res)
+    assert aligned["_aligned_by"] == "qwen"
+    assert calls
+
+
+def test_run_pipeline_signals_word_need_and_strips_unrequested_words(fresh, monkeypatch):
+    p = fresh()
+    seen = []
+
+    def fake_transcribe(audio, **kwargs):
+        seen.append(kwargs)
+        return provider_result()
+
+    monkeypatch.setattr(p, "transcribe", fake_transcribe)
+    monkeypatch.setattr(
+        p, "align",
+        lambda audio, res: {**res, "_alignment": {"status": "ok", "source": "provider"}})
+    monkeypatch.setattr(p, "diarize", lambda audio, res, **kw: (res, None))
+
+    kept, _ = p.run_pipeline(AUDIO, word_timestamps=True, should_diarize=False)
+    assert seen[-1]["need_word_timestamps"] is True
+    assert kept["segments"][0]["words"] and kept["word_segments"]
+    assert kept["_alignment"] == {"status": "ok", "source": "provider"}
+    assert "_provider_words" not in kept
+
+    stripped, _ = p.run_pipeline(AUDIO, word_timestamps=False, should_diarize=True)
+    # Diarization alone is enough to ask the provider for word times...
+    assert seen[-1]["need_word_timestamps"] is True
+    # ...but unrequested words never reach the response.
+    assert "words" not in stripped["segments"][0]
+    assert "word_segments" not in stripped
+    assert "_provider_words" not in stripped
+    assert "_segments_from_provider_words" not in stripped

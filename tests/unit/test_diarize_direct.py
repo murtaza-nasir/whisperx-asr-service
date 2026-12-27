@@ -134,3 +134,28 @@ def test_overlapping_turns_match_a_scan_of_every_turn():
                 assert found is None
                 who = turns.speaker_of(start, end, True)
                 assert min(max(s - end, start - e) for s, e, w in spans if w == who) == pytest.approx(nearest)
+
+
+def _run_flagged(p, monkeypatch, model, flags):
+    monkeypatch.setattr(p, "load_diarize_pipeline", lambda: types.SimpleNamespace(model=model))
+    monkeypatch.setattr(p.torch, "from_numpy", lambda array: array, raising=False)
+    words = [{"word": "a", "start": 4.1, "end": 4.9}, {"word": "b", "start": 5.1, "end": 5.9}, {"word": "c"}]
+    segment = {"text": "a b c", "start": 0.0, "end": 9.0, "words": words}
+    # The resegmentation flags live on the result dict, not on segments.
+    return p.diarize(AUDIO, {"language": "en", **flags, "segments": [segment]})
+
+
+def test_segments_built_from_provider_words_are_resegmented(fresh, monkeypatch):
+    p = fresh(HF_TOKEN="hf_test")
+    result, _ = _run_flagged(p, monkeypatch, Model(), {"_segments_from_provider_words": True})
+    # The single segment spans the 5s speaker change, so rebuilding at
+    # speaker turns splits it into one segment per speaker.
+    assert [s.get("speaker") for s in result["segments"]] == ["SPEAKER_00", "SPEAKER_01"]
+
+
+def test_provider_returned_segments_are_not_resegmented_by_default(fresh, monkeypatch):
+    p = fresh(HF_TOKEN="hf_test")
+    result, _ = _run_flagged(p, monkeypatch, Model(), {"_provider_words": True})
+    # Provider segments are preserved; only the segment speaker is set.
+    assert len(result["segments"]) == 1
+    assert result["segments"][0]["text"] == "a b c"

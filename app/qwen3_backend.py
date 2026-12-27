@@ -198,9 +198,13 @@ def transcribe(
     audio: np.ndarray,
     language: Optional[str] = None,
     context: Optional[str] = None,
+    need_word_timestamps: bool = False,
 ) -> dict:
     """Transcribe audio in chunks. Returns a whisperx-shaped result dict
-    with one segment per chunk (word timestamps come from align())."""
+    with one segment per chunk (word timestamps come from align()).
+
+    `need_word_timestamps` is accepted for a uniform backend signature and
+    ignored here: word timestamps are this backend's align() stage job."""
     processor, model = _load_asr()
 
     system_parts = []

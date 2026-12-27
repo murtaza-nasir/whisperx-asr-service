@@ -1073,8 +1073,14 @@ def transcribe(
     task: str = "transcribe",
     initial_prompt: Optional[str] = None,
     hotwords: Optional[str] = None,
+    need_word_timestamps: bool = False,
 ) -> dict:
-    """Run WhisperX transcription and return raw result dict."""
+    """Run WhisperX transcription and return raw result dict.
+
+    `need_word_timestamps` tells alternative backends that the caller (or
+    diarization) needs word-level timestamps, so the external backend can
+    ask its provider for them. The whisper backend ignores it: its word
+    timestamps always come from the alignment stage."""
     if ASR_BACKEND in ("qwen3", "external"):
         if task == "transcribe":
             if ASR_BACKEND == "qwen3":
@@ -1084,7 +1090,10 @@ def transcribe(
 
             context = " ".join(p for p in (initial_prompt, hotwords) if p) or None
             logger.info(f"Starting transcription ({ASR_BACKEND} backend)...")
-            result = backend_mod.transcribe(audio, language=language, context=context)
+            result = backend_mod.transcribe(
+                audio, language=language, context=context,
+                need_word_timestamps=need_word_timestamps,
+            )
             logger.info(
                 f"Transcription complete. Detected language: {result.get('language')}"
             )
@@ -1135,7 +1144,8 @@ def transcribe(
 def align(audio: np.ndarray, result: dict) -> dict:
     """Run alignment to get word-level timestamps (Wav2Vec2, or the Qwen3
     forced aligner for qwen3-backend results and external results without
-    provider timestamps).
+    provider timestamps). External results that already carry validated
+    provider word timestamps pass through unchanged.
 
     A failure leaves the transcript without word timestamps. The result says
     so in "_alignment": {"status": "ok" | "failed" | "unavailable", ...}; the
@@ -1148,6 +1158,8 @@ def align(audio: np.ndarray, result: dict) -> dict:
             try:
                 aligned = _align_once(audio, result)
                 aligned["_alignment"] = {"status": "ok"}
+                if aligned.get("_provider_words"):
+                    aligned["_alignment"]["source"] = "provider"
                 clear_gpu_memory()
                 return aligned
             except cancellation.JobCancelled:
@@ -1166,6 +1178,12 @@ def align(audio: np.ndarray, result: dict) -> dict:
 
 
 def _align_once(audio: np.ndarray, result: dict) -> dict:
+    # Validated provider word timestamps are already aligned; local
+    # alignment must not run again. `_qwen_align` keeps precedence so the
+    # forced-aligner setting still wins if both flags were ever present.
+    if result.get("_provider_words") and not result.get("_qwen_align"):
+        logger.info("Using provider word timestamps; skipping local alignment")
+        return result
     if result.get("_asr_backend") == "qwen3" or result.get("_qwen_align"):
         from app import qwen3_backend
 
@@ -1384,12 +1402,15 @@ def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shri
         return result, speaker_embeddings
     # qwen3 and text-only external segments are built from silence gaps
     # or chunk spans alone, so a segment can span several speakers'
-    # turns. Now that words carry speaker labels, rebuild the segments
-    # so each one holds a single speaker's turn. Opt-in for the whisper
-    # backend via RESEGMENT_BY_SPEAKER.
+    # turns. The same goes for segments built locally from provider word
+    # timestamps when the provider returned no segments of its own. Now
+    # that words carry speaker labels, rebuild the segments so each one
+    # holds a single speaker's turn. Opt-in for the whisper backend (and
+    # for provider-segmented results) via RESEGMENT_BY_SPEAKER.
     if (
         result.get("_asr_backend") == "qwen3"
         or result.get("_qwen_align")
+        or result.get("_segments_from_provider_words")
         or RESEGMENT_BY_SPEAKER
     ):
         from app import qwen3_backend
@@ -1470,14 +1491,19 @@ def run_pipeline(
         task=task,
         initial_prompt=initial_prompt,
         hotwords=hotwords,
+        need_word_timestamps=word_timestamps or should_diarize,
     )
 
     # The qwen3 backend and text-only external results produce coarse
     # chunk-level segments, so speaker assignment needs word-level
     # timestamps even if the caller did not ask for them; the whisper
-    # backend keeps its original behaviour.
+    # backend keeps its original behaviour. Results carrying provider
+    # word timestamps count the same way: the words are present for
+    # speaker assignment and stripped again when not requested.
     internally_aligned = (
-        result.get("_asr_backend") == "qwen3" or result.get("_qwen_align")
+        result.get("_asr_backend") == "qwen3"
+        or result.get("_qwen_align")
+        or result.get("_provider_words")
     )
     needs_align = word_timestamps or (should_diarize and internally_aligned)
     if needs_align:
@@ -1506,4 +1532,6 @@ def run_pipeline(
     result.pop("_asr_backend", None)
     result.pop("_language_name", None)
     result.pop("_qwen_align", None)
+    result.pop("_provider_words", None)
+    result.pop("_segments_from_provider_words", None)
     return result, speaker_embeddings

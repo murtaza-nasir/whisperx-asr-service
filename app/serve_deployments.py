@@ -223,10 +223,12 @@ def _raise_if_error(value):
     return value
 
 
-def _transcribe_path(audio, model_name, language, task, prompt, hotwords):
+def _transcribe_path(audio, model_name, language, task, prompt, hotwords,
+                     need_word_timestamps=False):
     with cancellation.watching(audio):
         return _transcribe(as_audio_array(audio), model_name=model_name, language=language,
-                           task=task, initial_prompt=prompt, hotwords=hotwords)
+                           task=task, initial_prompt=prompt, hotwords=hotwords,
+                           need_word_timestamps=need_word_timestamps)
 
 
 def _align_path(audio, result):
@@ -371,9 +373,11 @@ class WhisperDeployment(_StageWorker):
         tasks: List[str],
         initial_prompts: List[Optional[str]],
         hotwords_list: List[Optional[str]],
+        need_word_timestamps_list: List[bool],
     ) -> List[dict]:
         return await self._run_items(_transcribe_path, zip(
-            audios, model_names, languages, tasks, initial_prompts, hotwords_list
+            audios, model_names, languages, tasks, initial_prompts, hotwords_list,
+            need_word_timestamps_list,
         ))
 
     async def transcribe(
@@ -384,9 +388,11 @@ class WhisperDeployment(_StageWorker):
         task: str = "transcribe",
         initial_prompt: Optional[str] = None,
         hotwords: Optional[str] = None,
+        need_word_timestamps: bool = False,
     ) -> dict:
         return _raise_if_error(await self.transcribe_batch(
-            audio, model_name, language, task, initial_prompt, hotwords
+            audio, model_name, language, task, initial_prompt, hotwords,
+            need_word_timestamps,
         ))
 
 

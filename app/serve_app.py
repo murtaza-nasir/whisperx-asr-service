@@ -584,6 +584,7 @@ class ASRIngress:
                 audio, model_name=model, language=language,
                 task=task, initial_prompt=initial_prompt,
                 hotwords=hotwords,
+                need_word_timestamps=word_timestamps or should_diarize,
             )
             # qwen3 and text-only external segments are coarse chunks
             # until aligned, so speaker assignment needs word timestamps
@@ -591,10 +592,15 @@ class ASRIngress:
             internally_aligned = (
                 result.get("_asr_backend") == "qwen3"
                 or result.get("_qwen_align")
+                or result.get("_provider_words")
             )
             if word_timestamps or (should_diarize and internally_aligned):
-                _stage("align")
-                result = await self._call("align", self._align.align, audio, result)
+                if result.get("_provider_words") and not result.get("_qwen_align"):
+                    # Already aligned by the provider; no align-stage RPC.
+                    result["_alignment"] = {"status": "ok", "source": "provider"}
+                else:
+                    _stage("align")
+                    result = await self._call("align", self._align.align, audio, result)
             speaker_embeddings = None
             if should_diarize:
                 _stage("diarize")
@@ -612,6 +618,8 @@ class ASRIngress:
             result.pop("_asr_backend", None)
             result.pop("_language_name", None)
             result.pop("_qwen_align", None)
+            result.pop("_provider_words", None)
+            result.pop("_segments_from_provider_words", None)
         return result, speaker_embeddings
 
     # ------------------------------------------------------------------
@@ -857,8 +865,9 @@ class ASRIngress:
                         "whisper", self._whisper.transcribe,
                         audio, model_name=whisperx_model, language=language, task=task,
                         hotwords=effective_hotwords,
+                        need_word_timestamps=need_word_timestamps,
                     )
-                    if need_word_timestamps:
+                    if need_word_timestamps and not result.get("_provider_words"):
                         result = await self._call("align", self._align.align, audio, result)
 
             detected_language = result.get("language", language or "en")

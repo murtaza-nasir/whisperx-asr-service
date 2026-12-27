@@ -248,8 +248,11 @@ def _run_transcribe_and_align(
         language=language,
         task=task,
         hotwords=hotwords,
+        need_word_timestamps=need_word_timestamps,
     )
-    if need_word_timestamps:
+    # With provider word timestamps the result is already aligned; the
+    # local aligner must not run again.
+    if need_word_timestamps and not result.get("_provider_words"):
         result = pipeline_align(audio, result)
     return result
 
