@@ -254,6 +254,8 @@ def test_nemotron_adapter_matches_transformers_offline_api(fresh, monkeypatch):
     monkeypatch.setattr(p.cancellation, "check", lambda: calls.append("cancel-check"))
     turns = p._NemotronDiarizer(processor, model).diarize(AUDIO)
     assert processor.call_kwargs == {"sampling_rate": 16000}
+    assert p.torch.backends.cuda.matmul.allow_tf32 is False
+    assert p.torch.backends.cudnn.allow_tf32 is False
     assert processor.extract_args == ("LOGITS", "MASK")
     assert model.received["attention_mask"] == "MASK"
     assert calls[0] == "inference_mode" and "cancel-check" in calls

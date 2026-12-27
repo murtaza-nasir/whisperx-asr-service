@@ -1,6 +1,7 @@
 """Stand-in for torch: only what the service touches, and no GPU."""
 
 import contextlib
+from types import SimpleNamespace
 
 __version__ = "0.0.0+stub"
 float16 = "float16"
@@ -35,6 +36,10 @@ class _Cuda:
 
 
 cuda = _Cuda()
+backends = SimpleNamespace(
+    cuda=SimpleNamespace(matmul=SimpleNamespace(allow_tf32=True)),
+    cudnn=SimpleNamespace(allow_tf32=True),
+)
 
 
 class device:  # noqa: N801 - mirrors torch.device

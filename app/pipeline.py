@@ -928,6 +928,10 @@ class _NemotronDiarizer:
         self.model = model
 
     def diarize(self, audio: np.ndarray) -> SpeakerTurns:
+        # With TF32, the speaker of some words changes. pyannote turns it off
+        # in simple mode, but not in the diarization replica of Ray Serve.
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
         inputs = self.processor(audio, sampling_rate=16000)
         inputs = inputs.to(self.model.device, dtype=self.model.dtype)
         with torch.inference_mode():
