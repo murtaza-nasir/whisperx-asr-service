@@ -66,6 +66,8 @@ curl -X POST "http://localhost:9000/asr?language=en&output_format=text&diarize=f
 }
 ```
 
+When alignment runs, the JSON response may also include an `alignment` object. Local alignment reports `{"status": "ok"}`; when the word timestamps returned by the configured external provider were used instead (`EXTERNAL_ASR_ALIGNER=provider` on the external backend), it reports `{"status": "ok", "source": "provider"}`. A failed alignment reports `{"status": "failed", ...}` or `{"status": "unavailable", ...}` with an `error` message, and the transcript is still returned without word timestamps. The field is absent when no alignment ran.
+
 ### Asynchronous Jobs
 
 A submit returns a job id at once and the transcription continues on the server, so a client timeout or a dropped connection does not lose the work. The synchronous endpoints are unchanged; this surface is an addition, and `ASYNC_JOBS_ENABLED=false` removes it.

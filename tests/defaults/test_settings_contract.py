@@ -198,8 +198,9 @@ CONTRACT = [
        "a non-300 value warns outside chat mode (chunking is chat-only)"),
     _c("EXTERNAL_ASR_TIMEOUT_SECONDS", "600", "600", "clamp-min", "fallback-default",
        "external-only", "< 1 warns and clamps to 1; non-numeric falls back to 600"),
-    _c("EXTERNAL_ASR_ALIGNER", "auto", "", "unset-like", "preserved", "external-only",
-       "lowercased; only 'qwen' forces the Qwen aligner downstream"),
+    _c("EXTERNAL_ASR_ALIGNER", "auto", "", "unset-like", "enum-fallback", "external-only",
+       "lowercased; only auto, qwen or provider are recognised, anything else "
+       "warns and falls back to auto"),
     # Serve mode and the simple-mode queue
     _c("SERVE_MODE", "simple", "simple", "not-applicable", "enum-fallback", "entrypoint",
        "entrypoint.sh: 'ray' -> Ray, anything else -> simple, with a warning for a "
@@ -394,6 +395,7 @@ KEY_INVALID = {
     "HEALTH_STAGE_TIMEOUT_SECONDS": "fallback-default",
     "ASR_BACKEND": "enum-fallback",
     "EXTERNAL_ASR_MODE": "enum-fallback",
+    "EXTERNAL_ASR_ALIGNER": "enum-fallback",
     "PIPELINE_STRATEGY": "enum-fallback",
     "DIARIZE_ON_ERROR": "enum-fallback",
     "VAD_METHOD": "enum-fallback",
@@ -673,6 +675,14 @@ def test_enum_fallbacks_warn_and_valid_values_pass_through():
     assert report["external"]["mode"] == "chat"
     assert report["pipeline"]["diarize_on_error"] == "fail"
     assert report["main"]["serve_mode"] == "ray"
+
+    report, stderr = _probe_contract({"EXTERNAL_ASR_ALIGNER": "PROVIDER"})
+    assert report["external"]["aligner"] == "provider"
+    assert "EXTERNAL_ASR_ALIGNER" not in stderr
+
+    report, stderr = _probe_contract({"EXTERNAL_ASR_ALIGNER": "bogus"})
+    assert report["external"]["aligner"] == "auto"
+    assert "EXTERNAL_ASR_ALIGNER" in stderr
 
 
 def test_queued_bounds_warn_only_while_inflight_is_zero():

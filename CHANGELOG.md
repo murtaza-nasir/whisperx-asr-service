@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+**New**
+
+- **Provider word timestamps (external backend):** with `ASR_BACKEND=external`, setting `EXTERNAL_ASR_ALIGNER=provider` uses the word timestamps returned by the provider itself and skips local alignment. This is opt-in and off by default: word timestamps are only requested when a caller needs them, and missing or invalid provider words fall back to the previous local alignment with a warning, so transcripts are never lost. See [External ASR Backend](docs/configuration.md#external-asr-backend-experimental).
+
 ### v0.7.0 (2026-12-26)
 
 **Upgrade notes**

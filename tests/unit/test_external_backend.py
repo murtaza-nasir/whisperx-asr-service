@@ -9,6 +9,7 @@ transcriptions path sends one request for the whole audio.
 import importlib
 import sys
 
+import numpy as np
 import pytest
 
 EXTERNAL_ENV = (
@@ -91,3 +92,219 @@ def test_an_unknown_mode_with_a_non_default_chunk_warns_for_both(fresh_external,
     assert backend.MODE == "transcriptions"
     assert "EXTERNAL_ASR_MODE='bogus'" in caplog.text
     assert "EXTERNAL_ASR_CHUNK_SECONDS=60" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Provider word timestamps (EXTERNAL_ASR_ALIGNER=provider)
+# ---------------------------------------------------------------------------
+
+AUDIO_2S = np.zeros(32000, np.float32)
+AUDIO_4S = np.zeros(64000, np.float32)
+
+
+class FakeResponse:
+    def __init__(self, payload=None, status_code=200, text=""):
+        self._payload = payload or {}
+        self.status_code = status_code
+        self.text = text
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+def install_fake_post(monkeypatch, backend, responses):
+    calls = []
+    queue = list(responses)
+
+    def fake_post(url, **kwargs):
+        calls.append({"url": url, **kwargs})
+        return queue.pop(0) if queue else responses[-1]
+
+    monkeypatch.setattr(backend.requests, "post", fake_post)
+    return calls
+
+
+def load_backend(fresh_external, aligner="provider", **extra):
+    return fresh_external(
+        EXTERNAL_ASR_BASE_URL="http://provider.invalid/v1",
+        EXTERNAL_ASR_MODEL="test-model",
+        EXTERNAL_ASR_ALIGNER=aligner,
+        **extra,
+    )
+
+
+WORDS = [
+    {"word": "hello", "start": 0.0, "end": 0.5},
+    {"word": "world", "start": 0.6, "end": 1.0},
+]
+SEGMENTS_PAYLOAD = {
+    "segments": [{"start": 0.0, "end": 2.0, "text": "hello world"}],
+    "words": WORDS,
+    "language": "en",
+}
+
+
+@pytest.mark.parametrize("aligner,expected", [
+    ("auto", "auto"), ("qwen", "qwen"), ("provider", "provider"), ("PROVIDER", "provider"),
+])
+def test_recognised_aligners_do_not_warn(fresh_external, caplog, aligner, expected):
+    caplog.set_level("WARNING")
+    backend = fresh_external(EXTERNAL_ASR_ALIGNER=aligner)
+    assert backend.ALIGNER == expected
+    assert "EXTERNAL_ASR_ALIGNER" not in caplog.text
+
+
+def test_an_unknown_aligner_warns_and_falls_back_to_auto(fresh_external, caplog):
+    caplog.set_level("WARNING")
+    backend = fresh_external(EXTERNAL_ASR_ALIGNER="bogus")
+    assert backend.ALIGNER == "auto"
+    assert "EXTERNAL_ASR_ALIGNER='bogus'" in caplog.text
+    assert "using auto" in caplog.text
+
+
+def test_provider_words_are_not_requested_when_not_needed(fresh_external, monkeypatch):
+    backend = load_backend(fresh_external)
+    calls = install_fake_post(monkeypatch, backend, [FakeResponse(SEGMENTS_PAYLOAD)])
+    result = backend.transcribe(AUDIO_2S, need_word_timestamps=False)
+    assert "timestamp_granularities[]" not in calls[0]["data"]
+    assert "_provider_words" not in result
+    assert "words" not in result["segments"][0]
+
+
+@pytest.mark.parametrize("aligner", ["auto", "qwen"])
+def test_other_aligners_never_request_provider_words(fresh_external, monkeypatch, aligner):
+    backend = load_backend(fresh_external, aligner=aligner)
+    calls = install_fake_post(monkeypatch, backend, [FakeResponse(SEGMENTS_PAYLOAD)])
+    result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
+    assert "timestamp_granularities[]" not in calls[0]["data"]
+    assert "_provider_words" not in result
+    assert result.get("_qwen_align", False) == (aligner == "qwen")
+
+
+def test_top_level_provider_words_with_segments_are_used(fresh_external, monkeypatch):
+    backend = load_backend(fresh_external)
+    calls = install_fake_post(monkeypatch, backend, [FakeResponse(SEGMENTS_PAYLOAD)])
+    result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
+    assert calls[0]["data"]["timestamp_granularities[]"] == ["segment", "word"]
+    assert result["_provider_words"] is True
+    assert "_qwen_align" not in result
+    assert [w["word"] for w in result["segments"][0]["words"]] == ["hello", "world"]
+    assert result["word_segments"] == [
+        {"word": "hello", "start": 0.0, "end": 0.5},
+        {"word": "world", "start": 0.6, "end": 1.0},
+    ]
+
+
+def test_words_nested_in_segments_are_used(fresh_external, monkeypatch):
+    backend = load_backend(fresh_external)
+    payload = {
+        "segments": [{
+            "start": 0.0, "end": 2.0, "text": "hello world", "words": WORDS,
+        }],
+        "language": "en",
+    }
+    install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
+    result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
+    assert result["_provider_words"] is True
+    assert [w["word"] for w in result["word_segments"]] == ["hello", "world"]
+
+
+def test_provider_words_without_segments_build_segments(fresh_external, monkeypatch):
+    backend = load_backend(fresh_external)
+    payload = {
+        "segments": [],
+        "text": "Hello there. Again now",
+        "words": [
+            {"word": "Hello", "start": 0.0, "end": 0.5},
+            {"word": "there.", "start": 0.6, "end": 1.1},
+            {"word": "Again", "start": 2.6, "end": 3.0},
+            {"word": "now", "start": 3.1, "end": 3.5},
+        ],
+        "language": "en",
+    }
+    install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
+    result = backend.transcribe(AUDIO_4S, need_word_timestamps=True)
+    assert result["_provider_words"] is True
+    assert result["_segments_from_provider_words"] is True
+    assert [s["text"] for s in result["segments"]] == ["Hello there.", "Again now"]
+    assert len(result["word_segments"]) == 4
+
+
+@pytest.mark.parametrize("bad_words", [
+    [{"word": "late", "start": 1.0, "end": 0.5}],                       # end before start
+    [{"word": "  ", "start": 0.0, "end": 0.5}],                         # empty word
+    [{"word": "b", "start": 0.8, "end": 1.0},
+     {"word": "a", "start": 0.2, "end": 0.4}],                          # out of order
+    [{"word": "far", "start": 0.0, "end": 99.0}],                       # beyond the audio
+    [{"word": "x", "start": "soon", "end": 1.0}],                       # non-numeric start
+    [{"word": "ok", "start": 0.0, "end": 0.5},
+     {"word": "bad", "start": 0.6, "end": 0.4}],                        # one bad word poisons all
+])
+def test_invalid_provider_words_fall_back_to_local_alignment(
+        fresh_external, monkeypatch, caplog, bad_words):
+    caplog.set_level("WARNING")
+    backend = load_backend(fresh_external)
+    payload = dict(SEGMENTS_PAYLOAD, words=bad_words)
+    install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
+    result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
+    assert "_provider_words" not in result
+    assert "words" not in result["segments"][0]
+    assert result["segments"][0]["text"] == "hello world"
+    assert "falling back to local alignment" in caplog.text
+
+
+def test_missing_provider_words_keep_the_text_only_fallback(fresh_external, monkeypatch):
+    backend = load_backend(fresh_external)
+    payload = {"segments": [], "text": "hello world", "language": "en"}
+    install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
+    result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
+    assert "_provider_words" not in result
+    assert result["_qwen_align"] is True
+    assert result["segments"] == [{"start": 0.0, "end": 2.0, "text": "hello world"}]
+
+
+def test_a_granularity_refusal_retries_with_word_only(fresh_external, monkeypatch):
+    backend = load_backend(fresh_external)
+    ok = FakeResponse({"segments": [], "text": "hello world", "words": WORDS})
+    calls = install_fake_post(
+        monkeypatch, backend, [FakeResponse({}, 400, "unknown granularity"), ok])
+    result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
+    assert len(calls) == 2
+    assert calls[0]["data"]["timestamp_granularities[]"] == ["segment", "word"]
+    assert calls[1]["data"]["timestamp_granularities[]"] == ["word"]
+    # The WAV encoding is computed once and reused across attempts.
+    assert calls[0]["files"]["file"][1] is calls[1]["files"]["file"][1]
+    assert result["_provider_words"] is True
+
+
+def test_persistent_granularity_refusal_downgrades_to_plain_verbose(
+        fresh_external, monkeypatch):
+    backend = load_backend(fresh_external)
+    plain = FakeResponse({
+        "segments": [{"start": 0.0, "end": 2.0, "text": "hello world"}],
+        "language": "en",
+    })
+    calls = install_fake_post(monkeypatch, backend, [
+        FakeResponse({}, 422, "bad granularity"),
+        FakeResponse({}, 422, "bad granularity"),
+        plain,
+    ])
+    result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
+    assert len(calls) == 3
+    assert "timestamp_granularities[]" not in calls[2]["data"]
+    assert "_provider_words" not in result
+    assert result["segments"][0]["text"] == "hello world"
+
+
+def test_chat_mode_ignores_the_word_timestamp_signal(fresh_external, monkeypatch):
+    backend = load_backend(fresh_external, EXTERNAL_ASR_MODE="chat")
+    payload = {"choices": [{"message": {"content": "hello world"}}]}
+    calls = install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
+    result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
+    assert "timestamp_granularities" not in str(calls[0]["json"])
+    assert result["_qwen_align"] is True
+    assert "_provider_words" not in result
