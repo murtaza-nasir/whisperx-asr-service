@@ -20,6 +20,13 @@ logger = logging.getLogger(__name__)
 OUTPUT_FORMATS = ("json", "text", "srt", "vtt", "tsv")
 
 
+def resolve_word_timestamps(word_timestamps: Optional[bool], output_format: str) -> bool:
+    """Default word alignment off for plain text, on for other formats."""
+    if word_timestamps is None:
+        return output_format != "text"
+    return word_timestamps
+
+
 def format_asr_response(result: dict, detected_language: str, output_format: str,
                         return_speaker_embeddings: bool = False,
                         speaker_embeddings=None, diarization=None,
@@ -85,4 +92,4 @@ def format_asr_response(result: dict, detected_language: str, output_format: str
                         detail=f"Unsupported output format: {output_format}")
 
 
-__all__ = ["format_asr_response", "OUTPUT_FORMATS"]
+__all__ = ["format_asr_response", "OUTPUT_FORMATS", "resolve_word_timestamps"]
