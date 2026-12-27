@@ -42,7 +42,7 @@ def _env(name: str, default: str = "") -> str:
 
 def _env_int(name: str, default: int) -> int:
     """Integer env var; unset, empty or unparseable values give the default.
-    (Same rule as app.queue._env_int; kept local to this module.)"""
+    (Same rule as app.queue._env_int.)"""
     value = (os.getenv(name) or "").strip()
     try:
         return int(value) if value else default
@@ -67,8 +67,8 @@ if CHUNK_SECONDS < 1:
     CHUNK_SECONDS = 1
 if MODE != "chat" and CHUNK_SECONDS != 300:
     logger.warning(
-        f"EXTERNAL_ASR_CHUNK_SECONDS={CHUNK_SECONDS!r} has no effect unless "
-        "EXTERNAL_ASR_MODE=chat; chunking applies only in chat mode"
+        f"EXTERNAL_ASR_CHUNK_SECONDS={CHUNK_SECONDS!r} is used only with "
+        "EXTERNAL_ASR_MODE=chat"
     )
 TIMEOUT_SECONDS = _env_int("EXTERNAL_ASR_TIMEOUT_SECONDS", 600)
 if TIMEOUT_SECONDS < 1:

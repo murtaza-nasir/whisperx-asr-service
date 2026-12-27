@@ -126,7 +126,8 @@ async def _execute_job(pcm_path, params, progress):
     """Stage runner for one asynchronous job in simple mode.
 
     Simple mode runs the whole pipeline in one call, so there is one stage.
-    Jobs are exempt from MAX_QUEUE_SIZE: MAX_ASYNC_JOBS already bounds them.
+    MAX_QUEUE_SIZE is not applied to jobs; their number is limited by
+    MAX_ASYNC_JOBS.
     """
     progress("pipeline")
     result, speaker_embeddings = await run_in_queue(

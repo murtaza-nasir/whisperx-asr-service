@@ -4,7 +4,7 @@
 
 **Upgrade notes**
 
-- `MAX_QUEUE_SIZE` is now applied in simple mode. When 32 requests are waiting (the default), further requests are refused with 503 and a `Retry-After` header. They waited without a limit before. With `MAX_QUEUE_SIZE=0`, there is no limit.
+- `MAX_QUEUE_SIZE` is now applied in simple mode. When 32 requests are waiting (the default), further requests are refused with 503 and a `Retry-After` header. There was no limit before. With `MAX_QUEUE_SIZE=0`, there is no limit.
 - An upload that is not valid audio is now refused with 400 on `/asr` and `/v1`. The status was 500 before.
 - For `output_format=text` on `/asr`, `word_timestamps` is now `false` by default, and the response is faster. The defaults of the other formats are unchanged.
 - In the new Compose files, `DEVICE`, `COMPUTE_TYPE` and `BATCH_SIZE` have no fixed defaults. Without a value for `DEVICE`, the CPU is used when no GPU is available, and a warning is written to the log. Requests failed before.
@@ -18,7 +18,7 @@
 
 - **Malformed settings:** a setting with an invalid number or an unknown value is now replaced by its default, with a warning in the log. Some of these values prevented the start of the service before.
 - **Retention of job results:** with the Compose files, results were deleted after 24 hours even when `JOB_TTL_SECONDS` was longer. `JOB_RESULT_TTL_SECONDS` now has the value of `JOB_TTL_SECONDS` by default.
-- **Speakers without enough speech:** the embedding of such a speaker was a list of empty values. It is now left out of `speaker_embeddings`, and the numpy warnings are no longer written to the log.
+- **Speakers without enough speech:** the embedding of such a speaker was a list of empty values. These embeddings are now left out of `speaker_embeddings`, and no numpy warnings are written to the log.
 
 ### v0.6.0 (2026-12-24)
 

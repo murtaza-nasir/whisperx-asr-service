@@ -2,7 +2,7 @@
 
 DIARIZE_BACKEND selects pyannote (default) or nemotron at startup. Nemotron
 runs NVIDIA Nemotron-3-Diarization through Transformers, needs no HF_TOKEN,
-ignores speaker-count hints and returns no speaker embeddings.
+and has no speaker embeddings or speaker-count parameters.
 """
 
 import contextlib
@@ -71,7 +71,7 @@ def test_startup_log_names_the_backend_and_its_capabilities(fresh, monkeypatch, 
     caplog.set_level(logging.INFO, logger="app.pipeline")
     _fresh(fresh, monkeypatch, DIARIZE_BACKEND="nemotron")
     assert "Diarization backend: nemotron" in caplog.text
-    assert "speaker embeddings unavailable" in caplog.text
+    assert "no speaker embeddings" in caplog.text
     caplog.clear()
     _fresh(fresh, monkeypatch)
     assert "Diarization backend: pyannote" in caplog.text
@@ -139,13 +139,13 @@ def test_count_hints_warn_once_then_are_ignored(fresh, monkeypatch, caplog):
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: FakeNemotron())
     caplog.set_level(logging.DEBUG, logger="app.pipeline")
     p.diarize(AUDIO, dict(RESULT), num_speakers=2, min_speakers=1, max_speakers=3)
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "ignores speaker-count hints" in r.getMessage()]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "Speaker-count parameters are not used" in r.getMessage()]
     assert len(warnings) == 1 and "num_speakers=2" in warnings[0].getMessage()
     caplog.clear()
     result, _ = p.diarize(AUDIO, dict(RESULT), min_speakers=2, max_speakers=4)
     assert result["_diarization"] == {"status": "ok"}
-    assert not [r for r in caplog.records if r.levelno == logging.WARNING and "speaker-count hints" in r.getMessage()]
-    assert [r for r in caplog.records if r.levelno == logging.DEBUG and "ignores speaker-count hints" in r.getMessage()]
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING and "Speaker-count parameters" in r.getMessage()]
+    assert [r for r in caplog.records if r.levelno == logging.DEBUG and "Speaker-count parameters are not used" in r.getMessage()]
 
 
 def test_embeddings_request_is_omitted_and_logged_once(fresh, monkeypatch, caplog):

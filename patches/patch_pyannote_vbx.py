@@ -1,15 +1,11 @@
-"""Apply a temporary local guard to the diarization clustering code.
+"""Patch the diarization clustering of pyannote.audio during the image build.
 
-With no training embeddings, the clustering code in the
-``shape[0] < 2`` branch computed the mean of an empty array. That
-produced runtime warnings and a centroid filled with NaN values.
-The guard keeps the mean for a single embedding and uses a finite
-zero centroid when there are no embeddings. Hard and soft cluster
-assignments are left exactly as upstream sets them.
+Without any usable embedding, the mean of an empty array was computed. The
+results were two numpy warnings and a centroid of NaN values. With the patch,
+the centroid is zero in this case. The cluster assignments are unchanged.
 
-This patch is temporary. Remove this patcher, its call sites, and
-the version pin together once upstream ships its own guard for the
-empty case.
+Remove this script, its calls in the Dockerfiles and the version pin when the
+problem is corrected in pyannote.audio.
 """
 
 import importlib.util

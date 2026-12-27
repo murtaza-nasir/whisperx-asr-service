@@ -1,10 +1,4 @@
-"""The build-time guard for empty diarization embeddings.
-
-With no training embeddings, the clustering branch computed the mean
-of an empty array, producing warnings and a centroid of NaN values.
-The patcher keeps the mean for a single embedding and uses a finite
-zero centroid when there are no embeddings.
-"""
+"""The patch of the pyannote clustering for recordings without an embedding."""
 
 import importlib.util
 import pathlib

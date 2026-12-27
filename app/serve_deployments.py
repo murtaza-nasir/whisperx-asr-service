@@ -76,8 +76,8 @@ logger = logging.getLogger(__name__)
 
 def _env_float(name: str, default: float) -> float:
     """Float env var; unset, empty or unparseable values give the default.
-    (Same rule as app.health._env_float; the pipeline helper of this name
-    has a range-check signature and is not reusable here.)"""
+    (Same rule as app.health._env_float; the helper of this name in
+    app.pipeline has other parameters.)"""
     value = (os.getenv(name) or "").strip()
     if not value:
         return default
@@ -105,7 +105,7 @@ def _env_float_at_least(name: str, default: float, minimum: float) -> float:
 
 
 def _env_gpu_fraction(name: str, default: float) -> float:
-    """GPU fraction env var; values outside (0, 1] fall back to the default."""
+    """GPU fraction env var; the default replaces a value outside (0, 1]."""
     value = _env_float(name, default)
     if not 0 < value <= 1:
         logger.warning(f"{name}={value!r} is outside 0-1; using {default}")
@@ -130,16 +130,14 @@ DIARIZE_BATCH_WAIT_TIMEOUT = _env_float_at_least(
     "DIARIZE_BATCH_WAIT_TIMEOUT", BATCH_WAIT_TIMEOUT, 0.0
 )
 
-# Replica counts -- per-stage overrides fall back to the shared default.
-# NUM_GPU_REPLICAS is parsed once here; the per-stage overrides and the
-# FullPipelineDeployment decorator below all use this value.
+# Replica counts. NUM_GPU_REPLICAS is the default for each stage and the
+# number of replicas of FullPipelineDeployment.
 NUM_GPU_REPLICAS = _env_int_at_least("NUM_GPU_REPLICAS", 1, 1)
 WHISPER_NUM_REPLICAS = _env_int_at_least("WHISPER_NUM_REPLICAS", NUM_GPU_REPLICAS, 1)
 ALIGN_NUM_REPLICAS = _env_int_at_least("ALIGN_NUM_REPLICAS", NUM_GPU_REPLICAS, 1)
 DIARIZE_NUM_REPLICAS = _env_int_at_least("DIARIZE_NUM_REPLICAS", NUM_GPU_REPLICAS, 1)
 
-# GPU fractions for the split deployments. Values outside (0, 1] fall back
-# to the default instead of being clamped to a boundary nobody chose.
+# GPU fractions of the split deployments.
 WHISPER_GPU_FRACTION = _env_gpu_fraction("WHISPER_GPU_FRACTION", 0.5)
 ALIGN_GPU_FRACTION = _env_gpu_fraction("ALIGN_GPU_FRACTION", 0.3)
 DIARIZE_GPU_FRACTION = _env_gpu_fraction("DIARIZE_GPU_FRACTION", 0.2)

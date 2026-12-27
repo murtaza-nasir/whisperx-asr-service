@@ -87,9 +87,8 @@ class DecodeInterrupted(RuntimeError):
     500 and the request can be retried."""
 
 
-# Client-visible message for a decode failure. The ffmpeg stderr behind
-# AudioDecodeError names server-side temp paths, so the full exception text
-# stays in server logs only and never reaches a response body.
+# Message in the response after a decode failure. The text of AudioDecodeError
+# includes paths on the server, so it is written only to the log.
 DECODE_ERROR_MESSAGE = "Could not decode the uploaded audio file."
 
 

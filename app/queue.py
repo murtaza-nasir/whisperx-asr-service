@@ -46,8 +46,8 @@ _requests_rejected = 0
 class QueueFull(Exception):
     """The simple-mode queue already holds MAX_QUEUE_SIZE waiting requests.
 
-    Carries the same fields as AdmissionRejected (reason, retry_after and a
-    queue snapshot) so busy_response in app.request_flow can answer it.
+    The fields are those of AdmissionRejected (reason, retry_after and a queue
+    snapshot), so busy_response in app.request_flow can be used for both.
     """
 
     def __init__(self, snapshot: Optional[dict] = None):
@@ -81,22 +81,21 @@ async def run_in_queue(fn: Callable[..., Any], *args: Any,
     thread-pool executor so the event loop stays responsive.
 
     When ``enforce_limit`` is true and MAX_QUEUE_SIZE is positive, at most
-    that many requests may wait for the semaphore (executing requests do
-    not count); a further request raises QueueFull at once. MAX_QUEUE_SIZE
-    <= 0 means unlimited. Asynchronous jobs pass enforce_limit=False: they
-    are already bounded by MAX_ASYNC_JOBS.
+    that many requests may wait for the semaphore, and QueueFull is raised for
+    a further one. Running requests are not counted. ``enforce_limit`` is false
+    for asynchronous jobs, which are limited by MAX_ASYNC_JOBS.
     """
     global _requests_queued, _requests_in_flight, _requests_rejected
 
     sem = _get_semaphore()
-    # No await between this check and the increment below, so concurrent
-    # coroutines cannot both slip past the limit.
+    # There must be no await between this check and the increment below;
+    # otherwise the limit could be exceeded by concurrent requests.
     if enforce_limit and MAX_QUEUE_SIZE > 0 and _requests_queued >= MAX_QUEUE_SIZE:
         _requests_rejected += 1
         logger.warning(
             f"Queue full: {_requests_queued} waiting (max {MAX_QUEUE_SIZE}), "
-            f"{_requests_in_flight} in flight; rejecting request "
-            f"({_requests_rejected} total rejections)"
+            f"{_requests_in_flight} running; request refused "
+            f"({_requests_rejected} refused so far)"
         )
         raise QueueFull(snapshot=get_queue_metrics())
     _requests_queued += 1

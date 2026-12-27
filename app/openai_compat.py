@@ -270,8 +270,8 @@ async def process_audio(
     """
     try:
         # Validate model: every name /v1/models lists is accepted. The field
-        # is optional; an empty or omitted value uses the server's default
-        # model (see resolve_model_name).
+        # is optional; without it, the default model of the server is used
+        # (see resolve_model_name).
         try:
             whisperx_model = resolve_model_name(model)
         except InvalidModelError as e:
@@ -398,7 +398,7 @@ async def process_audio(
 async def create_transcription(
     request: Request,
     file: UploadFile = File(..., description="Audio file to transcribe"),
-    model: str = Form("", description="Model ID (whisper-1, large-v3, etc.); empty or omitted uses the server default model"),
+    model: str = Form("", description="Model ID (whisper-1, large-v3, etc.); without it, the default model of the server is used"),
     language: Optional[str] = Form(None, description="ISO-639-1 language code"),
     prompt: Optional[str] = Form(None, description="Guidance text/context"),
     hotwords: Optional[str] = Form(None, description="Hotwords/phrases to bias transcription"),
@@ -435,7 +435,7 @@ async def create_transcription(
 async def create_translation(
     request: Request,
     file: UploadFile = File(..., description="Audio file to translate"),
-    model: str = Form("", description="Model ID (whisper-1, large-v3, etc.); empty or omitted uses the server default model"),
+    model: str = Form("", description="Model ID (whisper-1, large-v3, etc.); without it, the default model of the server is used"),
     prompt: Optional[str] = Form(None, description="Guidance text/context"),
     hotwords: Optional[str] = Form(None, description="Hotwords/phrases to bias transcription"),
     response_format: ResponseFormat = Form(

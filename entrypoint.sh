@@ -70,7 +70,7 @@ serve.run(app, blocking=True)
 "
 else
     if [ -n "$SERVE_MODE" ] && [ "$SERVE_MODE" != "simple" ] && [ "$SERVE_MODE" != "ray" ]; then
-        echo "Warning: SERVE_MODE=$SERVE_MODE is not simple or ray; falling back to simple" >&2
+        echo "Warning: SERVE_MODE=$SERVE_MODE is not simple or ray; using simple" >&2
     fi
     echo "Starting in simple mode (uvicorn)..."
     exec python3 -m app.watchdog -- python3 -m uvicorn app.main:app --host 0.0.0.0 --port 9000 --log-config /workspace/app/uvicorn_log_config.json

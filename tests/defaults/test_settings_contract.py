@@ -56,9 +56,7 @@ def _c(name, app_default, compose_default, zero, invalid, scope, note=""):
 # Zero/invalid vocabulary:
 #   off-at-zero      0 (or <= 0 where noted) disables the limit/check
 #   clamp-min        numeric value is clamped up to a documented floor
-#   fallback-default invalid input
-#                    and resolves to the default; for LOG_LEVEL the
-#                    resolver raises and setup falls back to INFO
+#   fallback-default an invalid value is replaced by the default
 #   preserved        0 / the raw string is kept as-is
 #   unset-like       empty or whitespace is treated as unset
 #   enum-fallback    unknown enum warns and resolves to the default
@@ -341,7 +339,7 @@ def test_every_entry_uses_the_controlled_vocabulary():
 @pytest.mark.parametrize("compose_file", COMPOSE_FILES)
 def test_compose_defaults_match_the_matrix(compose_file, tmp_path):
     """With nothing set on the host, each container value is the matrix's
-    Compose default ('' for the postponed-to-code pass-throughs)."""
+    Compose default ('' where the default is set in the application)."""
     container = parse_compose_environment(
         compose_file=compose_file, env_file=_empty_env_file(tmp_path))
     for entry in CONTRACT:
@@ -356,7 +354,7 @@ def test_compose_defaults_match_the_matrix(compose_file, tmp_path):
 
 
 # The most important zero/invalid rules, compared against the matrix
-# rows themselves; the probe tests below prove the runtime half.
+# rows. The runtime behaviour is tested below.
 KEY_ZERO = {
     "GPU_CONCURRENCY": "clamp-min",
     "QWEN3_CHUNK_SECONDS": "clamp-min",
@@ -549,7 +547,7 @@ def test_zero_values_clamp_or_fall_back_where_the_matrix_says_so():
     assert report["external"]["timeout_seconds"] == 1
     assert report["health"]["health_stage_timeout_seconds"] == 5.0
     assert report["pipeline"]["model_eviction_interval_seconds"] == 30
-    # Off-at-zero stays 0: it is a documented disable, not a clamp.
+    # Where 0 means off, the value is still 0.
     assert report["jobs"]["max_async_jobs"] == 0
     assert report["main"]["max_file_size_mb"] == 0
     assert report["watchdog"]["interval"] == 0.1
@@ -701,14 +699,14 @@ def test_external_chunk_warns_only_outside_chat_mode():
         "EXTERNAL_ASR_CHUNK_SECONDS": "60",
     })
     assert report["external"]["chunk_seconds"] == 60
-    assert "chunking applies only in chat mode" in stderr, stderr
+    assert "is used only with EXTERNAL_ASR_MODE=chat" in stderr, stderr
 
     report, stderr = _probe_contract({
         "EXTERNAL_ASR_MODE": "chat",
         "EXTERNAL_ASR_CHUNK_SECONDS": "60",
     })
     assert report["external"]["mode"] == "chat"
-    assert "chunking applies only in chat mode" not in stderr, stderr
+    assert "is used only with EXTERNAL_ASR_MODE=chat" not in stderr, stderr
 
 
 def test_log_level_empty_and_invalid_fall_back_to_info():
@@ -747,8 +745,7 @@ def test_ray_settings_replica_fallbacks():
 def test_ray_only_settings_match_their_declaration_level_rows():
     """app.serve_deployments imports ray.serve, which the stand-in
     packages do not provide, so these constants cannot be probed in a
-    subprocess. Assert the source-level
-    declarations the matrix rows state, no more."""
+    subprocess. The declarations in the source are compared instead."""
     with open(os.path.join(REPO_ROOT, "app", "serve_deployments.py"),
               encoding="utf-8") as handle:
         source = handle.read()
@@ -794,7 +791,7 @@ def test_entrypoint_defaults_match_their_matrix_rows():
               encoding="utf-8") as handle:
         source = handle.read()
 
-    assert "is not simple or ray; falling back to simple" in source
+    assert "is not simple or ray; using simple" in source
     assert 'RAY_OBJECT_STORE_MEMORY="${RAY_OBJECT_STORE_MEMORY:-4000000000}"' in source
     assert 'RAY_PLASMA_DIR="${RAY_PLASMA_DIR:-/dev/shm}"' in source
     assert 'RAY_TMPDIR="${RAY_TMPDIR:-/ray-tmp}"' in source

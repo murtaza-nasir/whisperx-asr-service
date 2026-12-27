@@ -1,8 +1,8 @@
-"""Undecodable uploads are a sanitized 400, not a leaking 500.
+"""An upload that cannot be decoded is refused with 400 and a general message.
 
 The decode step is faked to raise the AudioDecodeError ffmpeg produces for
-a corrupt file, stderr text and server temp path included. The responses
-must carry only the generic message; the full text stays in the logs.
+a corrupt file, stderr text and server temp path included. Only the
+general message may be in the response; the full text is in the log.
 """
 
 import asyncio

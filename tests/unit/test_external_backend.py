@@ -62,7 +62,7 @@ def test_a_non_default_chunk_warns_in_transcriptions_mode(fresh_external, caplog
     assert backend.MODE == "transcriptions"
     assert backend.CHUNK_SECONDS == 60
     assert "EXTERNAL_ASR_CHUNK_SECONDS=60" in caplog.text
-    assert "chunking applies only in chat mode" in caplog.text
+    assert "is used only with EXTERNAL_ASR_MODE=chat" in caplog.text
 
 
 def test_a_non_default_chunk_does_not_warn_in_chat_mode(fresh_external, caplog):

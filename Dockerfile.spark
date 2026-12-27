@@ -75,8 +75,8 @@ COPY --from=ct2-builder /ct2-wheel /tmp/ct2-wheel
 COPY --from=ct2-builder /usr/local/lib/libctranslate2* /usr/local/lib/
 RUN ldconfig
 
-# Temporary local guard for empty embeddings in the diarization
-# clustering; remove it with the patch once upstream ships its own guard.
+# Temporary patch of pyannote for speakers without an embedding (see the
+# script). Remove the patch and the version pin when it is corrected there.
 COPY patches /workspace/patches
 
 # Single layer: CTranslate2 wheel first so nothing pulls the CPU-only PyPI

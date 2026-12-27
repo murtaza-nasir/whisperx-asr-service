@@ -107,7 +107,7 @@ def test_the_serve_deployment_settings_use_tolerant_helpers():
     assert '_env_int_at_least("ALIGN_NUM_REPLICAS", NUM_GPU_REPLICAS, 1)' in source
     assert '_env_int_at_least("DIARIZE_NUM_REPLICAS", NUM_GPU_REPLICAS, 1)' in source
 
-    # GPU fractions are hoisted into constants the decorators reference.
+    # The GPU fractions of the decorators are constants.
     assert '_env_gpu_fraction("WHISPER_GPU_FRACTION", 0.5)' in source
     assert '_env_gpu_fraction("ALIGN_GPU_FRACTION", 0.3)' in source
     assert '_env_gpu_fraction("DIARIZE_GPU_FRACTION", 0.2)' in source

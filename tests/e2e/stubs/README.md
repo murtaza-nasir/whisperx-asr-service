@@ -25,9 +25,8 @@ What they do:
   index always gets the same embedding.
 - `transformers` provides `AutoProcessor` and
   `AutoModelForAudioFrameClassification` for the Nemotron-3-Diarization
-  backend: the processor accepts the audio array at 16 kHz and
-  `extract_speaker_dict()` returns deterministic turns alternating speakers
-  every 5 seconds, numbered from 0 by first arrival.
+  backend. The input is an audio array at 16 kHz. `extract_speaker_dict()`
+  returns turns of 5 seconds with two alternating speakers, numbered from 0.
 - `torch` provides only what the app touches: `torch.cuda.*` (no GPU) and
   `torch.device`.
 

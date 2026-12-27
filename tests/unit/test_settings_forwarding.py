@@ -24,16 +24,14 @@ NOT_FORWARDED = {
     # visible is decided by the runtime, not by a setting in .env
     "CUDA_VISIBLE_DEVICES",
     # set by entrypoint.sh (default /dev/shm) and passed to Ray as the
-    # object store directory; documented in .env.example as
-    # advanced/internal and not forwarded by the Compose files
+    # object store directory; documented in .env.example, not forwarded
     "RAY_PLASMA_DIR",
     # set by entrypoint.sh (default 3600000) for Ray's own event-stats
     # logging; an internal Ray variable, not a user setting
     "RAY_event_stats_print_interval_ms",
     # the watchdog checks this container's own /health and /dev/shm; these
     # exist for tests that run it against another address or directory and
-    # are documented in .env.example as advanced/internal, not forwarded
-    # by the Compose files
+    # are documented in .env.example, not forwarded
     "WATCHDOG_URL", "WATCHDOG_SHM_PATH",
 }
 
@@ -118,11 +116,11 @@ def test_every_setting_the_code_reads_is_forwarded(compose_file):
 # - HF_HUB_OFFLINE: read by the Hugging Face library.
 # - RAY_DASHBOARD_PORT: used only in the port mapping of the Compose files.
 # - WATCHDOG_URL, WATCHDOG_SHM_PATH: read by app/watchdog.py, but the
-#   watchdog checks this container's own /health and /dev/shm; documented
-#   as advanced/internal and not forwarded by the Compose files.
-# - RAY_PLASMA_DIR: read as Ray's object store directory (entrypoint.sh
-#   defaults it to /dev/shm); documented as advanced/internal and not
+#   watchdog checks this container's own /health and /dev/shm; not
 #   forwarded by the Compose files.
+# - RAY_PLASMA_DIR: read as Ray's object store directory (entrypoint.sh
+#   defaults it to /dev/shm); not forwarded by the
+#   Compose files.
 TEMPLATE_ONLY = {
     "HF_HOME", "HF_HUB_OFFLINE", "RAY_DASHBOARD_PORT",
     "WATCHDOG_URL", "WATCHDOG_SHM_PATH", "RAY_PLASMA_DIR",

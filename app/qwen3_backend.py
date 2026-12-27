@@ -29,8 +29,8 @@ logger = logging.getLogger(__name__)
 
 def _env_int(name: str, default: int) -> int:
     """Integer env var; unset, empty or unparseable values give the default.
-    (Same rule as app.queue._env_int; kept local so this module needs no
-    pipeline import.)"""
+    (Same rule as app.queue._env_int; a separate copy avoids an import of
+    the pipeline.)"""
     value = (os.getenv(name) or "").strip()
     try:
         return int(value) if value else default
@@ -59,8 +59,7 @@ def _env_or_default(name: str, default: str) -> str:
     return value.strip()
 
 
-# Compose forwards an unset DEVICE as an empty string; _env_or_default treats
-# that as unset, so the detection default applies.
+# With the Compose files, a DEVICE without a value is an empty string.
 DEVICE = _env_or_default("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
 
 

@@ -39,8 +39,8 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Temporary local guard for empty embeddings in the diarization
-# clustering; remove it with the patch once upstream ships its own guard.
+# Temporary patch of pyannote for speakers without an embedding (see the
+# script). Remove the patch and the version pin when it is corrected there.
 COPY patches /workspace/patches
 
 # Single layer: torch pin -> WhisperX (silently upgrades torch) -> pyannote

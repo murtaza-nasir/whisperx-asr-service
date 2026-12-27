@@ -525,7 +525,7 @@ EXTERNAL_ASR_MODEL=whisper-1
 # EXTERNAL_ASR_MODE=transcriptions
                                      # chat models (OpenRouter, vLLM)
 # Chat mode only (EXTERNAL_ASR_MODE=chat): audio is sent to the provider in
-# pieces of this many seconds; transcriptions mode sends one request
+# pieces of this many seconds. In transcriptions mode, one request is sent
 # EXTERNAL_ASR_CHUNK_SECONDS=300
 # Timeout of one request to the provider, in seconds (one chunk in chat mode)
 # EXTERNAL_ASR_TIMEOUT_SECONDS=600

@@ -62,8 +62,7 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-# Compose forwards unset DEVICE/COMPUTE_TYPE as empty strings; _env_or_none
-# treats those as unset, so the device-aware defaults below apply.
+# With the Compose files, settings without a value are empty strings.
 DEVICE = _env_or_none("DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
 if DEVICE == "cpu" and _env_or_none("DEVICE") is None:
     logger.warning("No GPU is available and DEVICE is not set; using the CPU")
@@ -226,10 +225,9 @@ if DIARIZE_ON_ERROR not in ("flag", "fail"):
     logger.warning(f"DIARIZE_ON_ERROR={DIARIZE_ON_ERROR!r} is not flag or fail; using flag")
     DIARIZE_ON_ERROR = "flag"
 
-# Diarization backend selection. "pyannote" (default) is the existing
-# community-1 pipeline. "nemotron" runs NVIDIA Nemotron-3-Diarization
-# offline through Transformers, in-process. The backend is fixed for the
-# lifetime of the process; restart to change it.
+# Diarization model: "pyannote" (default) is the community-1 pipeline,
+# "nemotron" is NVIDIA Nemotron-3-Diarization, run with Transformers. A
+# restart is required to change it.
 DIARIZE_BACKENDS = ("pyannote", "nemotron")
 DIARIZE_BACKEND = (_env_or_none("DIARIZE_BACKEND") or "pyannote").lower()
 if DIARIZE_BACKEND not in DIARIZE_BACKENDS:
@@ -243,17 +241,17 @@ NEMOTRON_MAX_SPEAKERS = 8
 
 
 def describe_diarization_backend() -> str:
-    """One line naming the diarization backend and its capabilities."""
+    """The diarization backend and its capabilities in one line, for the log."""
     if DIARIZE_BACKEND == "nemotron":
         return (
             f"Diarization backend: nemotron (model: {NEMOTRON_MODEL_ID}, "
             f"automatic speaker count up to {NEMOTRON_MAX_SPEAKERS}, "
-            "speaker embeddings unavailable, speaker-count hints ignored)"
+            "no speaker embeddings, speaker-count parameters not used)"
         )
     return (
         "Diarization backend: pyannote "
         "(model: pyannote/speaker-diarization-community-1, "
-        "speaker embeddings available, speaker-count hints supported)"
+        "speaker embeddings available, speaker-count parameters used)"
     )
 
 
@@ -909,7 +907,7 @@ def _apply_diarize_tuning(pipeline_wrapper: DiarizationPipeline) -> None:
 
 
 def _log_nemotron_once(key: str, message: str, first_level: int) -> None:
-    """Log a Nemotron capability notice once per process, then at DEBUG."""
+    """Log a notice at `first_level` the first time, and at DEBUG after that."""
     with _nemotron_notice_lock:
         first = key not in _nemotron_notices
         if first:
@@ -921,15 +919,15 @@ def _log_nemotron_once(key: str, message: str, first_level: int) -> None:
 
 
 class _NemotronDiarizer:
-    """NVIDIA Nemotron-3-Diarization via Transformers' offline API."""
+    """NVIDIA Nemotron-3-Diarization with the offline API of Transformers."""
 
     def __init__(self, processor, model):
         self.processor = processor
         self.model = model
 
     def diarize(self, audio: np.ndarray) -> SpeakerTurns:
-        # With TF32, the speaker of some words changes. pyannote turns it off
-        # in simple mode, but not in the diarization replica of Ray Serve.
+        # With TF32, some words have a different speaker. In simple mode, TF32
+        # is already off because of pyannote; in a Ray Serve replica, it is on.
         torch.backends.cuda.matmul.allow_tf32 = False
         torch.backends.cudnn.allow_tf32 = False
         inputs = self.processor(audio, sampling_rate=16000)
@@ -1006,8 +1004,8 @@ def load_diarize_pipeline():
 def preload_diarization_pipeline(where: str = "startup") -> bool:
     """Preload the configured diarization pipeline for Ray deployments.
 
-    Pyannote still needs HF_TOKEN, as before; Nemotron needs no token.
-    Simple mode keeps loading it lazily on the first request.
+    HF_TOKEN is required for pyannote, but not for Nemotron. In simple mode,
+    the pipeline is loaded with the first request instead.
     """
     logger.info(describe_diarization_backend())
     if DIARIZE_BACKEND == "pyannote" and not HF_TOKEN:
@@ -1214,17 +1212,15 @@ def diarize(
         if hints:
             _log_nemotron_once(
                 "speaker_count_hints",
-                "DIARIZE_BACKEND=nemotron ignores speaker-count hints "
-                f"({', '.join(hints)}); the model detects up to "
-                f"{NEMOTRON_MAX_SPEAKERS} speakers automatically",
+                "Speaker-count parameters are not used with DIARIZE_BACKEND=nemotron "
+                f"({', '.join(hints)}); up to {NEMOTRON_MAX_SPEAKERS} speakers are detected",
                 logging.WARNING,
             )
         if return_speaker_embeddings:
             _log_nemotron_once(
                 "speaker_embeddings",
                 "Speaker embeddings are not available with "
-                "DIARIZE_BACKEND=nemotron; the response will omit "
-                "speaker_embeddings",
+                "DIARIZE_BACKEND=nemotron; speaker_embeddings is not in the response",
                 logging.INFO,
             )
     else:
@@ -1288,8 +1284,8 @@ def _smaller_batches(model, shrink: int):
 
 
 def usable_embeddings(embeddings):
-    """Leave out the embeddings of speakers without enough speech for one.
-    pyannote returns NaN or only zeros for them."""
+    """Leave out the embeddings of speakers without enough speech. In the
+    output of pyannote, these are NaN or only zeros."""
     if not embeddings:
         return embeddings
     return {speaker: vector for speaker, vector in embeddings.items()
