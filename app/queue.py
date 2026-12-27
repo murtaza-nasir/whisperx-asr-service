@@ -29,6 +29,9 @@ def _env_int(name: str, default: int) -> int:
 
 MAX_QUEUE_SIZE = _env_int("MAX_QUEUE_SIZE", 32)
 GPU_CONCURRENCY = _env_int("GPU_CONCURRENCY", 1)
+if GPU_CONCURRENCY < 1:
+    logger.warning(f"GPU_CONCURRENCY={GPU_CONCURRENCY!r} is below 1; using 1")
+    GPU_CONCURRENCY = 1
 
 # Thread pool for running blocking pipeline calls without blocking the event loop
 _executor = ThreadPoolExecutor(max_workers=GPU_CONCURRENCY)

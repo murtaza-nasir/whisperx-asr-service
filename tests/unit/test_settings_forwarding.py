@@ -163,8 +163,8 @@ def test_the_batch_wait_defaults_to_zero_everywhere():
     provide, so the default is read from the source instead of imported.
     """
     source = (ROOT / "app/serve_deployments.py").read_text()
-    assert 'os.getenv("BATCH_WAIT_TIMEOUT", "0")' in source
-    assert 'os.getenv("DIARIZE_BATCH_WAIT_TIMEOUT") or BATCH_WAIT_TIMEOUT' in source
+    assert '_env_float_at_least("BATCH_WAIT_TIMEOUT", 0.0, 0.0)' in source
+    assert '"DIARIZE_BATCH_WAIT_TIMEOUT", BATCH_WAIT_TIMEOUT' in source
 
     for compose_file in COMPOSE_FILES:
         text = (ROOT / compose_file).read_text()
