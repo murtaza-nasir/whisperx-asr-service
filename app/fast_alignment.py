@@ -1,12 +1,13 @@
 """
 A faster version of whisperx.align with the same result.
 
-whisperx works through the frames of a segment with torch operations on single
-numbers, which took more than half of the time of a request. get_trellis and
-backtrack_beam use the same algorithm and the same 32-bit arithmetic on NumPy
-arrays. align replaces the rest of the CPU work: whisperx loads the sentence
-splitter again for each segment and collects the characters of each word with
-pandas. tests/unit/test_fast_alignment.py compares the results.
+In whisperx, the frames of a segment are processed with torch operations on
+single numbers. More than half of the time of a request was spent there. In
+get_trellis and backtrack_beam, the same algorithm and the same 32-bit
+arithmetic are applied to NumPy arrays. In align, the sentence splitter is
+loaded once for each language, and the words are built without pandas; in
+whisperx, it is loaded for each segment. The results are compared in
+tests/unit/test_fast_alignment.py.
 """
 
 import functools
@@ -125,7 +126,7 @@ def _sentence(text: str, span, times, spaces: bool) -> dict:
     """The aligned segment of one sentence. `times` has (start, end, score)
     for each character, or None for the spaces around the text."""
     first, end = span
-    last = min(end + 1, len(text))      # whisperx includes the character after the sentence
+    last = min(end + 1, len(text))      # includes the character after the sentence, as in whisperx
     timed = [i for i in range(first, last) if times[i] is not None]
     letters = [i for i in timed if text[i] != " "]
     words = []
@@ -137,7 +138,7 @@ def _sentence(text: str, span, times, spaces: bool) -> dict:
         if found:
             word["start"] = min(f[0] for f in found)
             word["end"] = max(f[1] for f in found)
-            # NumPy rounds some means differently from Python's round().
+            # np.round, as in whisperx; some results of round() are different.
             word["score"] = float(np.round(np.mean([f[2] for f in found]), 3))
         words.append(word)
     return {
