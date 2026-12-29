@@ -77,7 +77,12 @@ from app.request_flow import (
     MaxUploadSizeMiddleware,
     startup_sweep,
 )
-from app.pipeline_run import PipelineRequest, Result
+from app.pipeline_run import (
+    PipelineRequest,
+    Result,
+    run_pipeline as run_planned_pipeline,
+)
+from app.ray_stages import RayStageExecutor
 from app.schemas import (
     ResponseFormat,
     TranscriptionWord,
@@ -214,6 +219,16 @@ class ASRIngress:
             }
         # Calls this ingress has sent to each stage and not yet received.
         self._stage_calls = {name: 0 for name in self._stages}
+        self._ray_stages = (
+            RayStageExecutor(
+                whisper_handle=whisper_handle,
+                align_handle=align_handle,
+                diarize_handle=diarize_handle,
+                call=self._call,
+            )
+            if pipeline_handle is None
+            else None
+        )
         self._health_cache = None
         self._stage_models: List[str] = []
         os.makedirs(JOB_DIR, exist_ok=True)
@@ -560,76 +575,27 @@ class ASRIngress:
             if progress is not None:
                 progress(name)
 
+        request = PipelineRequest(
+            model=model,
+            language=language,
+            task=task,
+            initial_prompt=initial_prompt,
+            hotwords=hotwords,
+            word_timestamps=word_timestamps,
+            should_diarize=should_diarize,
+            num_speakers=num_speakers,
+            min_speakers=min_speakers,
+            max_speakers=max_speakers,
+            return_speaker_embeddings=return_speaker_embeddings,
+        )
         if self._pipeline:
             _stage("diarize" if jobs_mod.speakers_only(params) else "pipeline")
-            request = PipelineRequest(
-                model=model,
-                language=language,
-                task=task,
-                initial_prompt=initial_prompt,
-                hotwords=hotwords,
-                word_timestamps=word_timestamps,
-                should_diarize=should_diarize,
-                num_speakers=num_speakers,
-                min_speakers=min_speakers,
-                max_speakers=max_speakers,
-                return_speaker_embeddings=return_speaker_embeddings,
-            )
             return await self._call(
                 "pipeline", self._pipeline.run, audio, request,
             )
-        elif jobs_mod.speakers_only(params):
-            _stage("diarize")
-            result, speaker_embeddings = await self._call(
-                "diarize", self._diarize.diarize,
-                audio, {"task": jobs_mod.DIARIZE_TASK},
-                num_speakers=num_speakers, min_speakers=min_speakers,
-                max_speakers=max_speakers,
-                return_speaker_embeddings=return_speaker_embeddings,
-            )
-        else:
-            _stage("whisper")
-            result = await self._call(
-                "whisper", self._whisper.transcribe,
-                audio, model_name=model, language=language,
-                task=task, initial_prompt=initial_prompt,
-                hotwords=hotwords,
-                need_word_timestamps=word_timestamps or should_diarize,
-            )
-            # qwen3 and text-only external segments are coarse chunks
-            # until aligned, so speaker assignment needs word timestamps
-            # even if the caller did not request them.
-            internally_aligned = (
-                result.get("_asr_backend") == "qwen3"
-                or result.get("_qwen_align")
-                or result.get("_provider_words")
-            )
-            if word_timestamps or (should_diarize and internally_aligned):
-                if result.get("_provider_words") and not result.get("_qwen_align"):
-                    result["_alignment"] = {"status": "ok", "source": "provider"}
-                else:
-                    _stage("align")
-                    result = await self._call("align", self._align.align, audio, result)
-            speaker_embeddings = None
-            if should_diarize:
-                _stage("diarize")
-                result, speaker_embeddings = await self._call(
-                    "diarize", self._diarize.diarize,
-                    audio, result,
-                    num_speakers=num_speakers, min_speakers=min_speakers,
-                    max_speakers=max_speakers,
-                    return_speaker_embeddings=return_speaker_embeddings,
-                )
-            if not word_timestamps and internally_aligned:
-                result.pop("word_segments", None)
-                for seg in result.get("segments", []):
-                    seg.pop("words", None)
-            result.pop("_asr_backend", None)
-            result.pop("_language_name", None)
-            result.pop("_qwen_align", None)
-            result.pop("_provider_words", None)
-            result.pop("_segments_from_provider_words", None)
-        return result, speaker_embeddings
+        return await run_planned_pipeline(
+            audio, request, self._ray_stages, on_stage=_stage,
+        )
 
     # ------------------------------------------------------------------
     # /asr endpoint
@@ -867,27 +833,22 @@ class ASRIngress:
                     f"{duration:.0f}s), model: {whisperx_model}, task: {task}"
                 )
                 audio = job.pcm_path
+                request = PipelineRequest(
+                    model=whisperx_model,
+                    language=language,
+                    task=task,
+                    hotwords=effective_hotwords,
+                    word_timestamps=need_word_timestamps,
+                    should_diarize=False,
+                )
                 if self._pipeline:
-                    request = PipelineRequest(
-                        model=whisperx_model,
-                        language=language,
-                        task=task,
-                        hotwords=effective_hotwords,
-                        word_timestamps=need_word_timestamps,
-                        should_diarize=False,
-                    )
                     result = await self._call(
                         "pipeline", self._pipeline.run, audio, request,
                     )
                 else:
-                    result = await self._call(
-                        "whisper", self._whisper.transcribe,
-                        audio, model_name=whisperx_model, language=language, task=task,
-                        hotwords=effective_hotwords,
-                        need_word_timestamps=need_word_timestamps,
+                    result = await run_planned_pipeline(
+                        audio, request, self._ray_stages,
                     )
-                    if need_word_timestamps and not result.get("_provider_words"):
-                        result = await self._call("align", self._align.align, audio, result)
 
             payload = result.payload if isinstance(result, Result) else result
             detected_language = payload.get("language", language or "en")
