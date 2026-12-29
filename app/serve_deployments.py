@@ -30,7 +30,6 @@ import numpy as np
 from ray import serve
 
 from app.pipeline import (
-    run_pipeline as _run_pipeline,
     legacy_transcribe as _transcribe,
     legacy_align as _align,
     legacy_diarize as _diarize,
@@ -45,6 +44,12 @@ from app.pipeline import (
 )
 from app import cancellation
 from app.audio_io import as_audio_array
+from app.local_stages import LocalStageExecutor
+from app.pipeline_run import (
+    PipelineRequest,
+    Result,
+    run_pipeline as run_planned_pipeline,
+)
 
 AudioInput = Union[str, np.ndarray]
 
@@ -243,9 +248,11 @@ def _diarize_path(audio, result, num_spk, min_spk, max_spk, ret_emb):
                         return_speaker_embeddings=ret_emb)
 
 
-def _run_pipeline_path(audio, **kwargs):
+def _run_planned_path(audio, request: PipelineRequest) -> Result:
     with cancellation.watching(audio):
-        return _run_pipeline(as_audio_array(audio), **kwargs)
+        return asyncio.run(run_planned_pipeline(
+            as_audio_array(audio), request, LocalStageExecutor()
+        ))
 
 
 # ======================================================================
@@ -299,36 +306,8 @@ class FullPipelineDeployment(_StageWorker):
         if not self._ready:
             raise RuntimeError("Replica still initialising")
 
-    async def run(
-        self,
-        audio: AudioInput,
-        model_name: Optional[str] = None,
-        language: Optional[str] = None,
-        task: str = "transcribe",
-        initial_prompt: Optional[str] = None,
-        hotwords: Optional[str] = None,
-        word_timestamps: bool = True,
-        should_diarize: bool = True,
-        num_speakers: Optional[int] = None,
-        min_speakers: Optional[int] = None,
-        max_speakers: Optional[int] = None,
-        return_speaker_embeddings: bool = False,
-    ) -> Tuple[dict, Optional[dict]]:
-        return await self._run_blocking(
-            _run_pipeline_path,
-            audio,
-            model_name=model_name,
-            language=language,
-            task=task,
-            initial_prompt=initial_prompt,
-            hotwords=hotwords,
-            word_timestamps=word_timestamps,
-            should_diarize=should_diarize,
-            num_speakers=num_speakers,
-            min_speakers=min_speakers,
-            max_speakers=max_speakers,
-            return_speaker_embeddings=return_speaker_embeddings,
-        )
+    async def run(self, audio: AudioInput, request: PipelineRequest) -> Result:
+        return await self._run_blocking(_run_planned_path, audio, request)
 
 
 # ======================================================================
