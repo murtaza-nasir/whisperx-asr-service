@@ -23,7 +23,9 @@ MODEL_ENV = (
 
 # Prometheus metrics register in a process-wide registry, so app.metrics is
 # kept across re-imports; every other app module is imported afresh.
-_KEEP = {"app", "app.metrics"}
+# The Result contract is kept as well so module-level imports keep one class
+# identity across test fixtures that re-import the app modules.
+_KEEP = {"app", "app.metrics", "app.pipeline_run"}
 
 
 def _drop_app_modules():

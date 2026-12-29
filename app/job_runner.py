@@ -216,8 +216,8 @@ class JobManager:
                                              enforce_queue_bounds=False,
                                              wait_timeout=None):
                 job.start()
-                outcome = await self._run_stages(job, pcm_path)
-                job.finish(self._as_result(outcome))
+                result = await self._run_stages(job, pcm_path)
+                job.finish(result)
                 logger.info(f"Job {job.id} done in "
                             f"{(job.finished_at or 0) - (job.started_at or 0):.1f}s")
         except asyncio.CancelledError:
@@ -237,16 +237,7 @@ class JobManager:
                 except OSError:
                     pass
 
-    @staticmethod
-    def _as_result(outcome) -> Result:
-        """Read a stage-runner result, wrapping the legacy tuple shape."""
-        if isinstance(outcome, Result):
-            return outcome
-        legacy_result = outcome[0]
-        embeddings = outcome[1] if len(outcome) > 1 else None
-        return Result(payload=legacy_result, speaker_embeddings=embeddings)
-
-    async def _run_stages(self, job: jobs_mod.Job, pcm_path: str):
+    async def _run_stages(self, job: jobs_mod.Job, pcm_path: str) -> Result:
         """Run the stages, and after a cancel wait until the running one ends.
 
         A stage works in a thread that a cancel does not stop. The job keeps

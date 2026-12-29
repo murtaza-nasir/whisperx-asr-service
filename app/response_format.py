@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from app.jobs import DIARIZE_TASK
+from app.pipeline_run import Result
 
 logger = logging.getLogger(__name__)
 
@@ -40,29 +41,15 @@ def check_output_format(output_format: str, task: str = "transcribe") -> None:
                             detail=f"Only output_format=json is available with task={DIARIZE_TASK}.")
 
 
-def _as_result(value):
-    """Read a Result, or wrap a legacy dictionary through the Result contract."""
-    if hasattr(value, "payload") and hasattr(value, "diarization_status"):
-        return value
-    from app.pipeline_run import Result
-
-    return Result(payload=value)
-
-
-def format_asr_response(result, detected_language: str, output_format: str,
+def format_asr_response(result: Result, detected_language: str, output_format: str,
                         return_speaker_embeddings: bool = False,
-                        speaker_embeddings=None, diarization=None,
-                        headers: Optional[dict] = None, alignment=None) -> JSONResponse:
+                        headers: Optional[dict] = None) -> JSONResponse:
     from app.pipeline import format_timestamp, sanitize_float_values
 
-    result = _as_result(result)
     payload = result.payload
-    if speaker_embeddings is None:
-        speaker_embeddings = result.speaker_embeddings
-    if diarization is None:
-        diarization = result.diarization_status
-    if alignment is None:
-        alignment = result.alignment_status
+    speaker_embeddings = result.speaker_embeddings
+    diarization = result.diarization_status
+    alignment = result.alignment_status
 
     if payload.get("task") == DIARIZE_TASK:
         check_output_format(output_format, DIARIZE_TASK)

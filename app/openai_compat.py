@@ -44,11 +44,7 @@ from app.pipeline import (
     _whisper_models as loaded_models,
 )
 from app.local_stages import LocalStageExecutor
-from app.pipeline_run import (
-    PipelineRequest,
-    Result,
-    run_pipeline as run_planned_pipeline,
-)
+from app.pipeline_run import PipelineRequest, Result, run_pipeline
 from app.queue import QueueFull, run_in_queue
 from app import metrics as prom_metrics
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
@@ -239,7 +235,7 @@ def format_vtt_response(result: Result) -> str:
 def _run_planned_on_file(pcm_path, request: PipelineRequest) -> Result:
     """Worker-thread entry: load the decoded file and run the Pipeline planner."""
     return asyncio.run(
-        run_planned_pipeline(load_pcm(pcm_path), request, LocalStageExecutor())
+        run_pipeline(load_pcm(pcm_path), request, LocalStageExecutor())
     )
 
 

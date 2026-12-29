@@ -72,16 +72,11 @@ from app.request_flow import (
     busy_response,
     unavailable_response,
     too_large_response,
-    alignment_field,
     diarization_fields,
     MaxUploadSizeMiddleware,
     startup_sweep,
 )
-from app.pipeline_run import (
-    PipelineRequest,
-    Result,
-    run_pipeline as run_planned_pipeline,
-)
+from app.pipeline_run import PipelineRequest, Result, run_pipeline
 from app.ray_stages import RayStageExecutor
 from app.schemas import (
     ResponseFormat,
@@ -520,16 +515,12 @@ class ASRIngress:
         detected_language = result.payload.get(
             "language", job.params.get("language") or "en"
         )
-        diarization, diarization_header = diarization_fields(result)
-        response = self._format_asr_response(
+        _, diarization_header = diarization_fields(result)
+        headers = {"X-Diarization-Status": diarization_header} if diarization_header else None
+        return format_asr_response(
             result, detected_language, output_format,
-            bool(job.params.get("return_speaker_embeddings")),
-            result.speaker_embeddings, diarization,
-            alignment_field(result),
+            bool(job.params.get("return_speaker_embeddings")), headers=headers,
         )
-        if diarization_header:
-            response.headers["X-Diarization-Status"] = diarization_header
-        return response
 
     @fastapi_app.delete("/jobs/{job_id}")
     async def cancel_job(self, job_id: str):
@@ -546,13 +537,9 @@ class ASRIngress:
 
     async def _execute_job(self, pcm_path, params: dict, progress):
         """Stage runner for one asynchronous job."""
-        outcome = await self._run_stages(pcm_path, params, progress)
-        if isinstance(outcome, Result):
-            return outcome
-        result, embeddings = outcome
-        return result, embeddings, {}
+        return await self._run_stages(pcm_path, params, progress)
 
-    async def _run_stages(self, audio, params: dict, progress=None):
+    async def _run_stages(self, audio, params: dict, progress=None) -> Result:
         """Run the configured stages over a decoded job file.
 
         Used by /asr and by asynchronous jobs, so both take exactly the same
@@ -593,7 +580,7 @@ class ASRIngress:
             return await self._call(
                 "pipeline", self._pipeline.run, audio, request,
             )
-        return await run_planned_pipeline(
+        return await run_pipeline(
             audio, request, self._ray_stages, on_stage=_stage,
         )
 
@@ -661,7 +648,7 @@ class ASRIngress:
                 )
                 audio = job.pcm_path
 
-                outcome = await self._run_stages(audio, {
+                result = await self._run_stages(audio, {
                     "model": model,
                     "language": language,
                     "task": task,
@@ -674,24 +661,15 @@ class ASRIngress:
                     "max_speakers": max_speakers,
                     "return_speaker_embeddings": return_speaker_embeddings,
                 })
-            if isinstance(outcome, Result):
-                result = outcome
-            else:
-                legacy_result, speaker_embeddings = outcome
-                result = Result(payload=legacy_result,
-                                speaker_embeddings=speaker_embeddings)
 
             detected_language = result.payload.get("language", language or "en")
-            diarization, diarization_header = diarization_fields(result)
+            _, diarization_header = diarization_fields(result)
             metric_status = "ok"
-            response = self._format_asr_response(
+            headers = {"X-Diarization-Status": diarization_header} if diarization_header else None
+            return format_asr_response(
                 result, detected_language, output_format,
-                return_speaker_embeddings, result.speaker_embeddings, diarization,
-                alignment_field(result),
+                return_speaker_embeddings, headers=headers,
             )
-            if diarization_header:
-                response.headers["X-Diarization-Status"] = diarization_header
-            return response
 
         except HTTPException as e:
             metric_status = f"http_{e.status_code}"
@@ -846,11 +824,11 @@ class ASRIngress:
                         "pipeline", self._pipeline.run, audio, request,
                     )
                 else:
-                    result = await run_planned_pipeline(
+                    result = await run_pipeline(
                         audio, request, self._ray_stages,
                     )
 
-            payload = result.payload if isinstance(result, Result) else result
+            payload = result.payload
             detected_language = payload.get("language", language or "en")
 
             # Format response
@@ -951,20 +929,6 @@ class ASRIngress:
             logger.error(f"OpenAI-compat error: {e}", exc_info=True)
             return create_openai_error(500, f"Internal server error: {e}",
                                        error_type="server_error")
-
-    # ------------------------------------------------------------------
-    # /asr response formatting
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _format_asr_response(result, detected_language, output_format,
-                             return_speaker_embeddings, speaker_embeddings,
-                             diarization=None, alignment=None):
-        return format_asr_response(
-            result, detected_language, output_format,
-            return_speaker_embeddings, speaker_embeddings, diarization,
-            alignment=alignment,
-        )
-
 
 # ------------------------------------------------------------------
 # Bind deployments into the application graph

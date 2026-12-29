@@ -46,10 +46,7 @@ from app.pipeline import (
     _whisper_models as loaded_models,
 )
 from app.local_stages import LocalStageExecutor
-from app.pipeline_run import (
-    PipelineRequest,
-    run_pipeline as run_planned_pipeline,
-)
+from app.pipeline_run import PipelineRequest, run_pipeline
 from app.queue import QueueFull, run_in_queue, get_queue_metrics
 from app import metrics as prom_metrics
 import app.health as health_mod
@@ -70,7 +67,6 @@ from app.request_flow import (
     admitted_job,
     busy_response,
     too_large_response,
-    alignment_field,
     diarization_fields,
     MaxUploadSizeMiddleware,
     startup_sweep,
@@ -123,7 +119,7 @@ auth.add_to_docs(app)
 def _run_planned_on_file(pcm_path, request):
     """Worker-thread entry: load the decoded file and run the Pipeline planner."""
     with cancellation.watching(pcm_path):
-        return asyncio.run(run_planned_pipeline(
+        return asyncio.run(run_pipeline(
             load_pcm(pcm_path), request, LocalStageExecutor()
         ))
 
@@ -290,15 +286,13 @@ async def transcribe_audio(
             )
 
         detected_language = result.payload.get("language", language or "en")
-        diarization, diarization_header = diarization_fields(result)
-        alignment = alignment_field(result)
+        _, diarization_header = diarization_fields(result)
         headers = {"X-Diarization-Status": diarization_header} if diarization_header else None
 
         metric_status = "ok"
         return format_asr_response(
             result, detected_language, output_format,
-            return_speaker_embeddings, result.speaker_embeddings,
-            diarization, headers=headers, alignment=alignment,
+            return_speaker_embeddings, headers=headers,
         )
 
     except HTTPException as e:
@@ -491,13 +485,11 @@ async def job_result(job_id: str, output_format: str = Query("json"),
     detected_language = result.payload.get(
         "language", job.params.get("language") or "en"
     )
-    diarization, diarization_header = diarization_fields(result)
+    _, diarization_header = diarization_fields(result)
     headers = {"X-Diarization-Status": diarization_header} if diarization_header else None
     return format_asr_response(
         result, detected_language, output_format,
-        bool(job.params.get("return_speaker_embeddings")), result.speaker_embeddings,
-        diarization, headers=headers,
-        alignment=alignment_field(result),
+        bool(job.params.get("return_speaker_embeddings")), headers=headers,
     )
 
 

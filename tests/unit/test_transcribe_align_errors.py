@@ -115,15 +115,12 @@ def test_the_smallest_batch_fails_for_good(fresh):
 def test_the_alignment_status_is_in_the_response(fresh, module):
     import json
     fresh(module)
-    from app.request_flow import alignment_field
     from app.response_format import format_asr_response
     failed = Result(
         payload=raw_result(),
         alignment_status={"status": "failed", "error": "x"},
     )
-    body = json.loads(format_asr_response(
-        failed, "de", "json", alignment=alignment_field(failed)
-    ).body)
+    body = json.loads(format_asr_response(failed, "de", "json").body)
     assert body["alignment"] == {"status": "failed", "error": "x"}
 
 
@@ -194,7 +191,11 @@ def test_the_qwen_setting_wins_over_provider_words(fresh, monkeypatch):
     assert calls
 
 
-def test_run_pipeline_signals_word_need_and_strips_unrequested_words(fresh, monkeypatch):
+def test_the_planner_signals_word_need_and_strips_unrequested_words(fresh, monkeypatch):
+    import asyncio
+    from app.local_stages import LocalStageExecutor
+    from app.pipeline_run import PipelineRequest, run_pipeline
+
     p = fresh()
     seen = []
 
@@ -213,17 +214,25 @@ def test_run_pipeline_signals_word_need_and_strips_unrequested_words(fresh, monk
     monkeypatch.setattr(p, "align", fake_align)
     monkeypatch.setattr(p, "diarize", fake_diarize)
 
-    kept, _ = p.run_pipeline(AUDIO, word_timestamps=True, should_diarize=False)
+    kept = asyncio.run(run_pipeline(
+        AUDIO,
+        PipelineRequest(word_timestamps=True, should_diarize=False),
+        LocalStageExecutor(),
+    ))
     assert seen[-1]["need_word_timestamps"] is True
-    assert kept["segments"][0]["words"] and kept["word_segments"]
-    assert kept["_alignment"] == {"status": "ok", "source": "provider"}
-    assert "_provider_words" not in kept
+    assert kept.payload["segments"][0]["words"] and kept.payload["word_segments"]
+    assert kept.alignment_status == {"status": "ok", "source": "provider"}
+    assert not any(key.startswith("_") for key in kept.payload)
 
-    stripped, _ = p.run_pipeline(AUDIO, word_timestamps=False, should_diarize=True)
+    stripped = asyncio.run(run_pipeline(
+        AUDIO,
+        PipelineRequest(word_timestamps=False, should_diarize=True),
+        LocalStageExecutor(),
+    ))
     # Diarization alone is enough to ask the provider for word times...
     assert seen[-1]["need_word_timestamps"] is True
     # ...but unrequested words never reach the response.
-    assert "words" not in stripped["segments"][0]
-    assert "word_segments" not in stripped
-    assert "_provider_words" not in stripped
-    assert "_segments_from_provider_words" not in stripped
+    assert "words" not in stripped.payload["segments"][0]
+    assert "word_segments" not in stripped.payload
+    assert not any(key.startswith("_") for key in stripped.payload)
+    assert stripped.alignment_status == {"status": "ok", "source": "provider"}

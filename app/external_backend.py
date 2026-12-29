@@ -376,7 +376,7 @@ def _transcribe_endpoint(
             groups = [words] if words else None
         if groups:
             payload_result = {"language": detected or "en"}
-            flags = {"_asr_backend": "external", "_provider_words": True}
+            segments_from_provider_words = False
             if segments:
                 for segment, own_words in zip(segments, groups):
                     segment["words"] = own_words
@@ -385,11 +385,16 @@ def _transcribe_endpoint(
                 from app.qwen3_backend import _words_to_segments
 
                 payload_result["segments"] = _words_to_segments(groups[0])
-                flags["_segments_from_provider_words"] = True
+                segments_from_provider_words = True
             payload_result["word_segments"] = [
                 w for s in payload_result["segments"] for w in s["words"]
             ]
-            result = Result(payload=payload_result, **flags)
+            result = Result(
+                payload=payload_result,
+                _asr_backend="external",
+                _provider_words=True,
+                _segments_from_provider_words=segments_from_provider_words,
+            )
             logger.info(f"External ASR ({MODEL}): {len(result.payload['word_segments'])} word "
                         "timestamps of the provider are used; no local alignment")
             return result

@@ -13,35 +13,8 @@ from typing import Any, Callable, Dict, Optional, Protocol
 
 DIARIZE_TASK = "diarize"
 
-_HIDDEN_BACKEND_KEYS = (
-    "_asr_backend",
-    "_language_name",
-    "_qwen_align",
-    "_provider_words",
-    "_segments_from_provider_words",
-)
-_HIDDEN_STATUS_KEYS = ("_diarization", "_alignment")
-
-
-def _absorb_hidden_payload(result: Any) -> None:
-    payload = result.payload
-    if result.diarization_status is None and payload.get("_diarization") is not None:
-        result.diarization_status = payload["_diarization"]
-    if result.alignment_status is None and payload.get("_alignment") is not None:
-        result.alignment_status = payload["_alignment"]
-    if result._asr_backend is None and payload.get("_asr_backend") is not None:
-        result._asr_backend = payload["_asr_backend"]
-    if result._language_name is None and payload.get("_language_name") is not None:
-        result._language_name = payload["_language_name"]
-    if not result._qwen_align and payload.get("_qwen_align"):
-        result._qwen_align = True
-    if not result._provider_words and payload.get("_provider_words"):
-        result._provider_words = True
-    if (not result._segments_from_provider_words
-            and payload.get("_segments_from_provider_words")):
-        result._segments_from_provider_words = True
-    for key in _HIDDEN_BACKEND_KEYS + _HIDDEN_STATUS_KEYS:
-        payload.pop(key, None)
+# The stored Job envelope keeps statuses inside the result near its legacy keys.
+_LEGACY_STATUS_KEYS = ("_diarization", "_alignment")
 
 
 @dataclass
@@ -62,12 +35,6 @@ class Result:
     _qwen_align: bool = field(default=False, repr=False)
     _provider_words: bool = field(default=False, repr=False)
     _segments_from_provider_words: bool = field(default=False, repr=False)
-
-    def __post_init__(self) -> None:
-        hidden = _HIDDEN_BACKEND_KEYS + _HIDDEN_STATUS_KEYS
-        if any(key in self.payload for key in hidden):
-            self.payload = dict(self.payload)
-        _absorb_hidden_payload(self)
 
 
 @dataclass(frozen=True)
@@ -105,7 +72,6 @@ class StageExecutor(Protocol):
 
 
 def _clean_result(result: Result, strip_words: bool = False) -> Result:
-    _absorb_hidden_payload(result)
     payload = result.payload
     if strip_words:
         payload.pop("word_segments", None)
@@ -137,7 +103,6 @@ async def run_pipeline(
     result = await executor.transcribe(
         audio, request, request.word_timestamps or request.should_diarize
     )
-    _absorb_hidden_payload(result)
 
     # Qwen3 and text-only external results have coarse segments, so speaker
     # assignment needs word-level timestamps even when the caller did not ask
@@ -194,7 +159,7 @@ def encode_result(result: Result) -> Dict[str, Any]:
     stored_result = {
         key: value
         for key, value in result.payload.items()
-        if key not in _HIDDEN_BACKEND_KEYS and key not in _HIDDEN_STATUS_KEYS
+        if key not in _LEGACY_STATUS_KEYS
     }
     if result.alignment_status is not None:
         stored_result["_alignment"] = result.alignment_status
@@ -212,7 +177,7 @@ def decode_result(stored: Dict[str, Any]) -> Result:
     payload = {
         key: value
         for key, value in stored_result.items()
-        if key not in _HIDDEN_BACKEND_KEYS and key not in _HIDDEN_STATUS_KEYS
+        if key not in _LEGACY_STATUS_KEYS
     }
     return Result(
         payload=payload,

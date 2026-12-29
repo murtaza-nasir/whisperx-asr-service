@@ -87,24 +87,17 @@ def too_large_response(exc: Exception, openai: bool = False, code: str = "file_t
     return JSONResponse(status_code=413, content=content)
 
 
-def _as_result(value):
-    """Read a Result, or wrap a legacy dictionary through the Result contract."""
-    if hasattr(value, "payload") and hasattr(value, "diarization_status"):
-        return value
-    return Result(payload=value)
-
-
-def diarization_fields(result):
+def diarization_fields(result: Result):
     """Return the public diarization status as (response_field, header_value)."""
-    status = _as_result(result).diarization_status
+    status = result.diarization_status
     if not status:
         return None, None
     return status, status.get("status")
 
 
-def alignment_field(result):
+def alignment_field(result: Result):
     """Return the public alignment status, or None when no alignment ran."""
-    return _as_result(result).alignment_status
+    return result.alignment_status
 
 
 class MaxUploadSizeMiddleware:

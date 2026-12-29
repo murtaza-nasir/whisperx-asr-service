@@ -716,34 +716,3 @@ def test_the_runner_stores_a_result_through_the_codec(tmp_path):
     assert loaded.speaker_embeddings == {"SPEAKER_00": [0.5]}
     assert loaded.diarization_status == {"status": "ok"}
     assert loaded.alignment_status == {"status": "ok", "source": "provider"}
-
-
-def test_the_runner_accepts_the_legacy_execute_result(tmp_path):
-    async def execute(pcm, params, enter):
-        enter("pipeline")
-        return (
-            {
-                "language": "en",
-                "segments": [],
-                "_diarization": {"status": "ok"},
-                "_alignment": {"status": "ok"},
-                "_asr_backend": "external",
-            },
-            {"SPEAKER_00": [1.0]},
-            {},
-        )
-
-    job = _run_job(tmp_path, execute)
-
-    stored = json.loads(open(job.result_path).read())
-    assert set(stored) == {"result", "speaker_embeddings"}
-    assert stored["result"] == {
-        "language": "en",
-        "segments": [],
-        "_alignment": {"status": "ok"},
-        "_diarization": {"status": "ok"},
-    }
-    loaded = job.load_result()
-    assert loaded.diarization_status == {"status": "ok"}
-    assert loaded.alignment_status == {"status": "ok"}
-    assert loaded.speaker_embeddings == {"SPEAKER_00": [1.0]}

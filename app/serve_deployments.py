@@ -45,11 +45,7 @@ from app.pipeline import (
 from app import cancellation
 from app.audio_io import as_audio_array
 from app.local_stages import LocalStageExecutor
-from app.pipeline_run import (
-    PipelineRequest,
-    Result,
-    run_pipeline as run_planned_pipeline,
-)
+from app.pipeline_run import PipelineRequest, Result, run_pipeline
 
 AudioInput = Union[str, np.ndarray]
 
@@ -251,7 +247,7 @@ def _diarize_path(audio, result: Result, num_spk, min_spk, max_spk,
 
 def _run_planned_path(audio, request: PipelineRequest) -> Result:
     with cancellation.watching(audio):
-        return asyncio.run(run_planned_pipeline(
+        return asyncio.run(run_pipeline(
             as_audio_array(audio), request, LocalStageExecutor()
         ))
 

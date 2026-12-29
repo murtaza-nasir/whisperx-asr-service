@@ -460,11 +460,6 @@ def test_payload_has_no_hidden_backend_keys():
         payload={
             "language": "en",
             "segments": [{"start": 0.0, "end": 1.0, "text": "hi"}],
-            "_asr_backend": "external",
-            "_language_name": "en",
-            "_qwen_align": False,
-            "_provider_words": True,
-            "_segments_from_provider_words": True,
         },
         _asr_backend="external",
         _language_name="en",
@@ -479,14 +474,13 @@ def test_payload_has_no_hidden_backend_keys():
     assert set(result.payload) == {"language", "segments"}
 
 
-def test_legacy_status_keys_in_payload_move_to_public_fields():
+def test_public_statuses_stay_out_of_the_payload():
     transcript = Result(payload={"language": "en", "segments": []})
-    diarized = Result(payload={"language": "en", "segments": []})
-    diarized.payload.update({
-        "_diarization": {"status": "failed", "error": "bad audio"},
-        "_alignment": {"status": "ok", "source": "provider"},
-        "_asr_backend": "external",
-    })
+    diarized = Result(
+        payload={"language": "en", "segments": []},
+        diarization_status={"status": "failed", "error": "bad audio"},
+        alignment_status={"status": "ok", "source": "provider"},
+    )
     result = run(
         PipelineRequest(word_timestamps=False, should_diarize=True),
         FakeExecutor(transcript=transcript, diarized=diarized),
@@ -693,26 +687,20 @@ def test_codec_sanitizes_speaker_embeddings_for_storage():
     assert json.loads(json.dumps(stored)) == stored
 
 
-def test_result_payload_absorbs_hidden_keys_without_mutating_the_input():
-    source = {
-        "language": "en",
-        "_asr_backend": "qwen3",
-        "_language_name": "en",
-        "_qwen_align": True,
-        "_provider_words": True,
-        "_segments_from_provider_words": True,
-        "_diarization": {"status": "failed", "error": "bad audio"},
-        "_alignment": {"status": "ok", "source": "provider"},
-    }
+def test_result_backend_facts_live_outside_the_payload():
+    source = {"language": "en"}
 
-    result = Result(payload=source)
+    result = Result(
+        payload=source,
+        _asr_backend="qwen3",
+        _language_name="en",
+        _qwen_align=True,
+        _provider_words=True,
+        _segments_from_provider_words=True,
+    )
 
     assert result.payload == {"language": "en"}
-    assert source["_asr_backend"] == "qwen3"
-    assert result.diarization_status == {
-        "status": "failed", "error": "bad audio",
-    }
-    assert result.alignment_status == {"status": "ok", "source": "provider"}
+    assert source == {"language": "en"}
     assert result._asr_backend == "qwen3"
     assert result._language_name == "en"
     assert result._qwen_align is True
