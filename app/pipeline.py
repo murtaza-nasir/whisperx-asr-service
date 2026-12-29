@@ -32,6 +32,7 @@ from app import cancellation, fast_alignment
 from app.shared_embeddings import share_embedding_passes
 from app.jobs import DIARIZE_TASK
 from app.speakers import SpeakerTurns, assign_speakers
+from app.pipeline_run import Result
 
 logger = logging.getLogger(__name__)
 
@@ -1074,8 +1075,8 @@ def transcribe(
     initial_prompt: Optional[str] = None,
     hotwords: Optional[str] = None,
     need_word_timestamps: bool = False,
-) -> dict:
-    """Run WhisperX transcription and return raw result dict.
+) -> Result:
+    """Run WhisperX transcription and return a Result.
 
     With `need_word_timestamps`, the external backend may request them from the
     provider. For the other backends, they are the result of the alignment."""
@@ -1093,7 +1094,8 @@ def transcribe(
                 need_word_timestamps=need_word_timestamps,
             )
             logger.info(
-                f"Transcription complete. Detected language: {result.get('language')}"
+                f"Transcription complete. Detected language: "
+                f"{result.payload.get('language')}"
             )
             clear_gpu_memory()
             return result
@@ -1133,31 +1135,32 @@ def transcribe(
 
     if CLEAR_GPU_AFTER_TRANSCRIBE:
         clear_gpu_memory()
-    return result
+    return Result(payload=result)
 
 
 # ---------------------------------------------------------------------------
 # Stage 2 -- Alignment
 # ---------------------------------------------------------------------------
-def align(audio: np.ndarray, result: dict) -> dict:
+def align(audio: np.ndarray, result: Result) -> Result:
     """Run alignment to get word-level timestamps (Wav2Vec2, or the Qwen3
     forced aligner for qwen3-backend results and external results without
     provider timestamps). With word timestamps of the external
     provider, no alignment is run.
 
     A failure leaves the transcript without word timestamps. The result says
-    so in "_alignment": {"status": "ok" | "failed" | "unavailable", ...}; the
-    endpoints turn it into the response's "alignment" field. An out-of-memory
-    error is retried once after freeing the cache.
+    so in alignment_status: {"status": "ok" | "failed" | "unavailable", ...};
+    the endpoints turn it into the response's "alignment" field. An
+    out-of-memory error is retried once after freeing the cache.
     """
     with _timed("alignment", audio):
         for attempt in (1, 2):
             cancellation.check()
             try:
                 aligned = _align_once(audio, result)
-                aligned["_alignment"] = {"status": "ok"}
-                if aligned.get("_provider_words"):
-                    aligned["_alignment"]["source"] = "provider"
+                status = {"status": "ok"}
+                if aligned._provider_words:
+                    status["source"] = "provider"
+                aligned.alignment_status = status
                 clear_gpu_memory()
                 return aligned
             except cancellation.JobCancelled:
@@ -1170,15 +1173,17 @@ def align(audio: np.ndarray, result: dict) -> dict:
                 logger.warning(
                     f"Timestamp alignment failed: {e}, continuing without word-level timestamps")
                 missing = "No default align-model" in str(e)
-                result["_alignment"] = {"status": "unavailable" if missing else "failed",
-                                        "error": str(e)}
+                result.alignment_status = {
+                    "status": "unavailable" if missing else "failed",
+                    "error": str(e),
+                }
                 return result
 
 
-def _align_once(audio: np.ndarray, result: dict) -> dict:
-    if result.get("_provider_words") and not result.get("_qwen_align"):
+def _align_once(audio: np.ndarray, result: Result) -> Result:
+    if result._provider_words and not result._qwen_align:
         return result
-    if result.get("_asr_backend") == "qwen3" or result.get("_qwen_align"):
+    if result._asr_backend == "qwen3" or result._qwen_align:
         from app import qwen3_backend
 
         logger.info("Aligning timestamps (qwen3 forced aligner)...")
@@ -1186,11 +1191,11 @@ def _align_once(audio: np.ndarray, result: dict) -> dict:
         logger.info("Timestamp alignment complete")
         return result
 
-    detected_language = result.get("language", "en")
+    detected_language = result.payload.get("language", "en")
     logger.info("Aligning timestamps...")
     model_a, metadata = load_align_model(detected_language)
     aligned = whisperx.align(
-        result["segments"],
+        result.payload["segments"],
         model_a,
         metadata,
         audio,
@@ -1201,7 +1206,7 @@ def _align_once(audio: np.ndarray, result: dict) -> dict:
         _align_models_last_used[detected_language] = time.time()
     logger.info("Timestamp alignment complete")
     # whisperx returns only the segments; the detected language is kept.
-    return {**aligned, "language": detected_language}
+    return Result(payload={**aligned, "language": detected_language})
 
 
 # ---------------------------------------------------------------------------
@@ -1209,29 +1214,30 @@ def _align_once(audio: np.ndarray, result: dict) -> dict:
 # ---------------------------------------------------------------------------
 def diarize(
     audio: np.ndarray,
-    result: dict,
+    result: Result,
     num_speakers: Optional[int] = None,
     min_speakers: Optional[int] = None,
     max_speakers: Optional[int] = None,
     return_speaker_embeddings: bool = False,
-) -> Tuple[dict, Optional[dict]]:
+) -> Result:
     """
     Run pyannote speaker diarization and assign speakers to segments.
 
-    Returns (result_with_speakers, speaker_embeddings_or_None). The result
-    carries "_diarization": {"status": "ok" | "failed" | "unavailable", ...};
-    the endpoints turn it into the response's "diarization" field. A CUDA
-    out-of-memory error is retried with smaller batches.
+    Returns the Result with speakers assigned, speaker embeddings on
+    `result.speaker_embeddings`, and the outcome in
+    `result.diarization_status`: {"status": "ok" | "failed" | "unavailable", ...}.
+    A CUDA out-of-memory error is retried with smaller batches.
     """
     global _diarize_last_used
 
-    speakers_only = result.get("task") == DIARIZE_TASK
+    speakers_only = result.payload.get("task") == DIARIZE_TASK
     if not diarization_available():
         logger.warning("Speaker diarization requested but HF_TOKEN not set")
         if speakers_only:
             raise DiarizationError("HF_TOKEN is not set")
-        result["_diarization"] = {"status": "unavailable", "error": "HF_TOKEN is not set"}
-        return result, None
+        result.diarization_status = {"status": "unavailable", "error": "HF_TOKEN is not set"}
+        result.speaker_embeddings = None
+        return result
 
     logger.info("Starting speaker diarization...")
     diarize_params: Dict[str, Any] = {}
@@ -1277,14 +1283,14 @@ def diarize(
         cancellation.check()
         try:
             with _timed("diarization", audio):
-                result, speaker_embeddings = _diarize_once(
+                result = _diarize_once(
                     audio, result, diarize_params, return_speaker_embeddings, shrink)
             with _model_load_lock:
                 _diarize_last_used = time.time()
             logger.info("Speaker diarization complete")
             clear_gpu_memory()
-            result["_diarization"] = {"status": "ok"}
-            return result, speaker_embeddings
+            result.diarization_status = {"status": "ok"}
+            return result
         except cancellation.JobCancelled:
             clear_gpu_memory()
             raise
@@ -1299,8 +1305,9 @@ def diarize(
     logger.error(f"Speaker diarization failed: {last_error}")
     if DIARIZE_ON_ERROR == "fail" or speakers_only:
         raise DiarizationError(f"Speaker diarization failed: {last_error}") from last_error
-    result["_diarization"] = {"status": "failed", "error": str(last_error)}
-    return result, None
+    result.diarization_status = {"status": "failed", "error": str(last_error)}
+    result.speaker_embeddings = None
+    return result
 
 
 @contextmanager
@@ -1334,20 +1341,37 @@ def _turn_list(turns) -> List[dict]:
             for start, end, speaker in sorted(turns)]
 
 
+def _copy_result(result: Result) -> Result:
+    return Result(
+        payload=copy.deepcopy(result.payload),
+        speaker_embeddings=result.speaker_embeddings,
+        diarization_status=result.diarization_status,
+        alignment_status=result.alignment_status,
+        _asr_backend=result._asr_backend,
+        _language_name=result._language_name,
+        _qwen_align=result._qwen_align,
+        _provider_words=result._provider_words,
+        _segments_from_provider_words=result._segments_from_provider_words,
+    )
+
+
 def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shrink=1):
     # With task=diarize, there is no transcript, and the turns are returned.
-    speakers_only = result.get("task") == DIARIZE_TASK
+    speakers_only = result.payload.get("task") == DIARIZE_TASK
     if speakers_only:
-        result = {"task": DIARIZE_TASK, "duration": round(len(audio) / 16000, 3)}
+        result = Result(payload={
+            "task": DIARIZE_TASK,
+            "duration": round(len(audio) / 16000, 3),
+        })
     speaker_embeddings = None
     diarize_model = load_diarize_pipeline()
 
     if DIARIZE_BACKEND == "nemotron":
         turns = diarize_model.diarize(audio)
         if speakers_only:
-            result["turns"] = _turn_list(turns)
+            result.payload["turns"] = _turn_list(turns)
         else:
-            result = assign_speakers(turns, result, DIARIZE_FILL_NEAREST)
+            assign_speakers(turns, result.payload, DIARIZE_FILL_NEAREST)
     else:
         model = getattr(diarize_model, "model", None)
 
@@ -1368,12 +1392,12 @@ def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shri
                     for i, speaker in enumerate(output.speaker_diarization.labels())
                 }
             if speakers_only:
-                result["turns"] = _turn_list(
+                result.payload["turns"] = _turn_list(
                     (turn.start, turn.end, speaker) for turn, _, speaker
                     in output.speaker_diarization.itertracks(yield_label=True))
-                result["exclusive_turns"] = _turn_list(turns)
+                result.payload["exclusive_turns"] = _turn_list(turns)
             else:
-                result = assign_speakers(turns, result, DIARIZE_FILL_NEAREST)
+                assign_speakers(turns, result.payload, DIARIZE_FILL_NEAREST)
         else:
             diarize_segments = diarize_model(audio, **diarize_params)
             if return_speaker_embeddings and isinstance(diarize_segments, tuple):
@@ -1381,19 +1405,23 @@ def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shri
             if speakers_only:
                 rows = (diarize_segments.to_dict("records")
                         if hasattr(diarize_segments, "to_dict") else diarize_segments)
-                result["turns"] = _turn_list(
+                result.payload["turns"] = _turn_list(
                     (row["start"], row["end"], row["speaker"]) for row in rows)
             else:
                 # assign_word_speakers modifies the transcript in place; work on a copy
-                # so a failed attempt leaves the original intact for the retry.
-                result = whisperx.assign_word_speakers(
-                    diarize_segments, copy.deepcopy(result), fill_nearest=DIARIZE_FILL_NEAREST
+                # of the payload so a failed attempt leaves the original intact for the retry.
+                copied = _copy_result(result)
+                assigned = whisperx.assign_word_speakers(
+                    diarize_segments, copied.payload, fill_nearest=DIARIZE_FILL_NEAREST
                 )
-    speaker_embeddings = usable_embeddings(speaker_embeddings)
-    if speaker_embeddings:
-        logger.info(f"Received speaker embeddings for {len(speaker_embeddings)} speakers")
+                if assigned is not None:
+                    copied.payload = assigned
+                result = copied
+    result.speaker_embeddings = usable_embeddings(speaker_embeddings)
+    if result.speaker_embeddings:
+        logger.info(f"Received speaker embeddings for {len(result.speaker_embeddings)} speakers")
     if speakers_only:
-        return result, speaker_embeddings
+        return result
     # qwen3 and text-only external segments are built from silence gaps
     # or chunk spans alone, so a segment can span several speakers'
     # turns. The same applies to segments built from the words of an external
@@ -1401,15 +1429,15 @@ def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shri
     # rebuilt with one speaker each; for other results, only with
     # RESEGMENT_BY_SPEAKER.
     if (
-        result.get("_asr_backend") == "qwen3"
-        or result.get("_qwen_align")
-        or result.get("_segments_from_provider_words")
+        result._asr_backend == "qwen3"
+        or result._qwen_align
+        or result._segments_from_provider_words
         or RESEGMENT_BY_SPEAKER
     ):
         from app import qwen3_backend
 
         result = qwen3_backend.resegment_by_speaker(result)
-    return result, speaker_embeddings
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1445,6 +1473,86 @@ def format_timestamp(seconds: float) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Compatibility wrappers for callers that still exchange dictionaries
+# ---------------------------------------------------------------------------
+def _as_result(value: Any) -> Result:
+    if hasattr(value, "payload") and hasattr(value, "alignment_status"):
+        return value
+    return Result(payload=value)
+
+
+def _result_to_legacy_dict(result: Result) -> dict:
+    legacy = dict(result.payload)
+    if result.alignment_status is not None:
+        legacy["_alignment"] = result.alignment_status
+    if result.diarization_status is not None:
+        legacy["_diarization"] = result.diarization_status
+    if result._asr_backend is not None:
+        legacy["_asr_backend"] = result._asr_backend
+    if result._language_name is not None:
+        legacy["_language_name"] = result._language_name
+    if result._qwen_align:
+        legacy["_qwen_align"] = True
+    if result._provider_words:
+        legacy["_provider_words"] = True
+    if result._segments_from_provider_words:
+        legacy["_segments_from_provider_words"] = True
+    return legacy
+
+
+def legacy_transcribe(
+    audio: np.ndarray,
+    model_name: Optional[str] = None,
+    language: Optional[str] = None,
+    task: str = "transcribe",
+    initial_prompt: Optional[str] = None,
+    hotwords: Optional[str] = None,
+    need_word_timestamps: bool = False,
+) -> dict:
+    """Run transcribe and return its legacy dictionary representation."""
+    result = transcribe(
+        audio,
+        model_name=model_name,
+        language=language,
+        task=task,
+        initial_prompt=initial_prompt,
+        hotwords=hotwords,
+        need_word_timestamps=need_word_timestamps,
+    )
+    return _result_to_legacy_dict(_as_result(result))
+
+
+def legacy_align(audio: np.ndarray, result: dict) -> dict:
+    """Run align on a legacy dictionary and return the legacy representation."""
+    aligned = align(audio, _as_result(result))
+    return _result_to_legacy_dict(_as_result(aligned))
+
+
+def legacy_diarize(
+    audio: np.ndarray,
+    result: dict,
+    num_speakers: Optional[int] = None,
+    min_speakers: Optional[int] = None,
+    max_speakers: Optional[int] = None,
+    return_speaker_embeddings: bool = False,
+) -> Tuple[dict, Optional[dict]]:
+    """Run diarize on a legacy dictionary and return its legacy shape."""
+    value = diarize(
+        audio,
+        _as_result(result),
+        num_speakers=num_speakers,
+        min_speakers=min_speakers,
+        max_speakers=max_speakers,
+        return_speaker_embeddings=return_speaker_embeddings,
+    )
+    if isinstance(value, tuple):
+        legacy_result, speaker_embeddings = value
+        return _result_to_legacy_dict(_as_result(legacy_result)), speaker_embeddings
+    converted = _as_result(value)
+    return _result_to_legacy_dict(converted), converted.speaker_embeddings
+
+
+# ---------------------------------------------------------------------------
 # Convenience: full pipeline in one call
 # ---------------------------------------------------------------------------
 def run_pipeline(
@@ -1468,7 +1576,7 @@ def run_pipeline(
     diarization is run.
     """
     if task == DIARIZE_TASK:
-        return diarize(
+        return legacy_diarize(
             audio,
             {"task": DIARIZE_TASK},
             num_speakers=num_speakers,
@@ -1477,7 +1585,7 @@ def run_pipeline(
             return_speaker_embeddings=return_speaker_embeddings,
         )
 
-    result = transcribe(
+    result = legacy_transcribe(
         audio,
         model_name=model_name,
         language=language,
@@ -1499,11 +1607,11 @@ def run_pipeline(
     )
     needs_align = word_timestamps or (should_diarize and internally_aligned)
     if needs_align:
-        result = align(audio, result)
+        result = legacy_align(audio, result)
 
     speaker_embeddings = None
     if should_diarize:
-        result, speaker_embeddings = diarize(
+        result, speaker_embeddings = legacy_diarize(
             audio,
             result,
             num_speakers=num_speakers,

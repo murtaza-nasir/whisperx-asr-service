@@ -171,8 +171,8 @@ def test_provider_words_are_not_requested_when_not_needed(fresh_external, monkey
     calls = install_fake_post(monkeypatch, backend, [FakeResponse(SEGMENTS_PAYLOAD)])
     result = backend.transcribe(AUDIO_2S, need_word_timestamps=False)
     assert "timestamp_granularities[]" not in calls[0]["data"]
-    assert "_provider_words" not in result
-    assert "words" not in result["segments"][0]
+    assert result._provider_words is False
+    assert "words" not in result.payload["segments"][0]
 
 
 @pytest.mark.parametrize("aligner", ["auto", "qwen"])
@@ -181,8 +181,8 @@ def test_other_aligners_never_request_provider_words(fresh_external, monkeypatch
     calls = install_fake_post(monkeypatch, backend, [FakeResponse(SEGMENTS_PAYLOAD)])
     result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
     assert "timestamp_granularities[]" not in calls[0]["data"]
-    assert "_provider_words" not in result
-    assert result.get("_qwen_align", False) == (aligner == "qwen")
+    assert result._provider_words is False
+    assert result._qwen_align == (aligner == "qwen")
 
 
 def test_top_level_provider_words_with_segments_are_used(fresh_external, monkeypatch):
@@ -190,13 +190,14 @@ def test_top_level_provider_words_with_segments_are_used(fresh_external, monkeyp
     calls = install_fake_post(monkeypatch, backend, [FakeResponse(SEGMENTS_PAYLOAD)])
     result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
     assert calls[0]["data"]["timestamp_granularities[]"] == ["segment", "word"]
-    assert result["_provider_words"] is True
-    assert "_qwen_align" not in result
-    assert [w["word"] for w in result["segments"][0]["words"]] == ["hello", "world"]
-    assert result["word_segments"] == [
+    assert result._provider_words is True
+    assert result._qwen_align is False
+    assert result.payload["word_segments"] == [
         {"word": "hello", "start": 0.0, "end": 0.5},
         {"word": "world", "start": 0.6, "end": 1.0},
     ]
+    assert [w["word"] for w in result.payload["segments"][0]["words"]] == ["hello", "world"]
+    assert set(result.payload) == {"language", "segments", "word_segments"}
 
 
 def test_words_nested_in_segments_are_used(fresh_external, monkeypatch):
@@ -209,8 +210,8 @@ def test_words_nested_in_segments_are_used(fresh_external, monkeypatch):
     }
     install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
     result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
-    assert result["_provider_words"] is True
-    assert [w["word"] for w in result["word_segments"]] == ["hello", "world"]
+    assert result._provider_words is True
+    assert [w["word"] for w in result.payload["word_segments"]] == ["hello", "world"]
 
 
 def test_provider_words_without_segments_build_segments(fresh_external, monkeypatch):
@@ -228,10 +229,10 @@ def test_provider_words_without_segments_build_segments(fresh_external, monkeypa
     }
     install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
     result = backend.transcribe(AUDIO_4S, need_word_timestamps=True)
-    assert result["_provider_words"] is True
-    assert result["_segments_from_provider_words"] is True
-    assert [s["text"] for s in result["segments"]] == ["Hello there.", "Again now"]
-    assert len(result["word_segments"]) == 4
+    assert result._provider_words is True
+    assert result._segments_from_provider_words is True
+    assert [s["text"] for s in result.payload["segments"]] == ["Hello there.", "Again now"]
+    assert len(result.payload["word_segments"]) == 4
 
 
 @pytest.mark.parametrize("bad_words", [
@@ -251,9 +252,9 @@ def test_invalid_provider_words_fall_back_to_local_alignment(
     payload = dict(SEGMENTS_PAYLOAD, words=bad_words)
     install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
     result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
-    assert "_provider_words" not in result
-    assert "words" not in result["segments"][0]
-    assert result["segments"][0]["text"] == "hello world"
+    assert result._provider_words is False
+    assert "words" not in result.payload["segments"][0]
+    assert result.payload["segments"][0]["text"] == "hello world"
     assert "using local alignment" in caplog.text
 
 
@@ -262,9 +263,10 @@ def test_missing_provider_words_keep_the_text_only_fallback(fresh_external, monk
     payload = {"segments": [], "text": "hello world", "language": "en"}
     install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
     result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
-    assert "_provider_words" not in result
-    assert result["_qwen_align"] is True
-    assert result["segments"] == [{"start": 0.0, "end": 2.0, "text": "hello world"}]
+    assert result._provider_words is False
+    assert result._qwen_align is True
+    assert result.payload["segments"] == [{"start": 0.0, "end": 2.0, "text": "hello world"}]
+    assert set(result.payload) == {"segments", "language"}
 
 
 def test_a_granularity_refusal_retries_with_word_only(fresh_external, monkeypatch):
@@ -278,7 +280,7 @@ def test_a_granularity_refusal_retries_with_word_only(fresh_external, monkeypatc
     assert calls[1]["data"]["timestamp_granularities[]"] == ["word"]
     # The WAV encoding is computed once and reused across attempts.
     assert calls[0]["files"]["file"][1] is calls[1]["files"]["file"][1]
-    assert result["_provider_words"] is True
+    assert result._provider_words is True
 
 
 def test_persistent_granularity_refusal_downgrades_to_plain_verbose(
@@ -296,8 +298,8 @@ def test_persistent_granularity_refusal_downgrades_to_plain_verbose(
     result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
     assert len(calls) == 3
     assert "timestamp_granularities[]" not in calls[2]["data"]
-    assert "_provider_words" not in result
-    assert result["segments"][0]["text"] == "hello world"
+    assert result._provider_words is False
+    assert result.payload["segments"][0]["text"] == "hello world"
 
 
 def test_chat_mode_ignores_the_word_timestamp_signal(fresh_external, monkeypatch):
@@ -306,8 +308,8 @@ def test_chat_mode_ignores_the_word_timestamp_signal(fresh_external, monkeypatch
     calls = install_fake_post(monkeypatch, backend, [FakeResponse(payload)])
     result = backend.transcribe(AUDIO_2S, need_word_timestamps=True)
     assert "timestamp_granularities" not in str(calls[0]["json"])
-    assert result["_qwen_align"] is True
-    assert "_provider_words" not in result
+    assert result._qwen_align is True
+    assert result._provider_words is False
 
 
 TEXT = "Hello, Anna. That's a well-known idea, isn't it?"
@@ -327,9 +329,9 @@ def provider_answer(fresh_external, monkeypatch, **payload):
 
 def test_the_punctuation_of_the_text_is_kept(fresh_external, monkeypatch):
     result = provider_answer(fresh_external, monkeypatch, text=TEXT, words=timed(BARE))
-    assert [w["word"] for w in result["word_segments"]] == WRITTEN
-    assert " ".join(s["text"] for s in result["segments"]) == TEXT
-    known = result["word_segments"][4]
+    assert [w["word"] for w in result.payload["word_segments"]] == WRITTEN
+    assert " ".join(s["text"] for s in result.payload["segments"]) == TEXT
+    known = result.payload["word_segments"][4]
     assert (known["start"], known["end"]) == (pytest.approx(0.8), pytest.approx(1.1))
 
 
@@ -337,16 +339,17 @@ def test_the_words_are_assigned_to_the_segments_of_their_text(fresh_external, mo
     segments = [{"start": 0.0, "end": 0.3, "text": " Hello, Anna."},
                 {"start": 0.3, "end": 4.0, "text": " That's a well-known idea, isn't it?"}]
     result = provider_answer(fresh_external, monkeypatch, segments=segments, words=timed(BARE))
-    assert [[w["word"] for w in s["words"]] for s in result["segments"]] == [WRITTEN[:2], WRITTEN[2:]]
+    assert [[w["word"] for w in s["words"]] for s in result.payload["segments"]] == [WRITTEN[:2], WRITTEN[2:]]
     from app.qwen3_backend import resegment_by_speaker
-    assert " ".join(s["text"] for s in resegment_by_speaker(result)["segments"]) == TEXT
+    resegmented = resegment_by_speaker(result)
+    assert " ".join(s["text"] for s in resegmented.payload["segments"]) == TEXT
 
 
 @pytest.mark.parametrize("words", [BARE[:3], BARE[1:], BARE + ["more"], BARE[:4] + ["other"] + BARE[5:]])
 def test_words_that_are_not_those_of_the_text_are_not_used(fresh_external, monkeypatch, caplog, words):
     result = provider_answer(fresh_external, monkeypatch, text=TEXT, words=timed(words))
-    assert "_provider_words" not in result
-    assert result["segments"][0]["text"] == TEXT
+    assert result._provider_words is False
+    assert result.payload["segments"][0]["text"] == TEXT
     assert "incomplete" in caplog.text
 
 
@@ -359,7 +362,7 @@ def test_words_that_are_not_those_of_the_text_are_not_used(fresh_external, monke
 ])
 def test_words_in_other_notations(fresh_external, monkeypatch, text, words, written):
     result = provider_answer(fresh_external, monkeypatch, text=text, words=timed(words))
-    assert [w["word"] for w in result["word_segments"]] == written
+    assert [w["word"] for w in result.payload["word_segments"]] == written
 
 
 def test_a_refused_request_for_word_timestamps_is_logged(fresh_external, monkeypatch, caplog):

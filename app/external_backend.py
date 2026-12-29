@@ -30,6 +30,8 @@ import unicodedata
 import wave
 from typing import List, Optional, Tuple
 
+from app.pipeline_run import Result
+
 import numpy as np
 import requests
 
@@ -165,9 +167,10 @@ def transcribe(
     language: Optional[str] = None,
     context: Optional[str] = None,
     need_word_timestamps: bool = False,
-) -> dict:
-    """Transcribe via the configured external API. Returns a whisperx-shaped
-    result dict; sets _qwen_align when the provider gave no timestamps.
+) -> Result:
+    """Transcribe via the configured external API. Returns a Result with a
+    whisperx-shaped payload; sets _qwen_align when the provider gave no
+    timestamps.
 
     With EXTERNAL_ASR_ALIGNER=provider and need_word_timestamps, the word
     timestamps of the provider are requested. When they are used,
@@ -294,7 +297,7 @@ def _transcribe_endpoint(
     language: Optional[str],
     context: Optional[str],
     need_word_timestamps: bool = False,
-) -> dict:
+) -> Result:
     url = f"{BASE_URL}/audio/transcriptions"
     base_data = {"model": MODEL, "response_format": "verbose_json"}
     if language:
@@ -372,19 +375,22 @@ def _transcribe_endpoint(
         else:
             groups = [words] if words else None
         if groups:
-            result = {"language": detected or "en", "_asr_backend": "external",
-                      "_provider_words": True}
+            payload_result = {"language": detected or "en"}
+            flags = {"_asr_backend": "external", "_provider_words": True}
             if segments:
                 for segment, own_words in zip(segments, groups):
                     segment["words"] = own_words
-                result["segments"] = segments
+                payload_result["segments"] = segments
             else:
                 from app.qwen3_backend import _words_to_segments
 
-                result["segments"] = _words_to_segments(groups[0])
-                result["_segments_from_provider_words"] = True
-            result["word_segments"] = [w for s in result["segments"] for w in s["words"]]
-            logger.info(f"External ASR ({MODEL}): {len(result['word_segments'])} word "
+                payload_result["segments"] = _words_to_segments(groups[0])
+                flags["_segments_from_provider_words"] = True
+            payload_result["word_segments"] = [
+                w for s in payload_result["segments"] for w in s["words"]
+            ]
+            result = Result(payload=payload_result, **flags)
+            logger.info(f"External ASR ({MODEL}): {len(result.payload['word_segments'])} word "
                         "timestamps of the provider are used; no local alignment")
             return result
         logger.warning(
@@ -393,32 +399,36 @@ def _transcribe_endpoint(
         )
 
     if timestamped:
-        result = {
-            "segments": segments,
-            "language": detected or "en",
-            "_asr_backend": "external",
-        }
+        result = Result(
+            payload={
+                "segments": segments,
+                "language": detected or "en",
+            },
+            _asr_backend="external",
+        )
         if ALIGNER == "qwen":
-            result["_qwen_align"] = True
+            result._qwen_align = True
             _stash_language_name(result, detected or language)
         return result
 
     # Text-only response: one chunk-span segment, timestamps come from the
     # Qwen forced aligner downstream.
     text = (payload.get("text") or "").strip()
-    result = {
-        "segments": [{"start": 0.0, "end": duration, "text": text}] if text else [],
-        "language": detected or "en",
-        "_asr_backend": "external",
-        "_qwen_align": True,
-    }
+    result = Result(
+        payload={
+            "segments": [{"start": 0.0, "end": duration, "text": text}] if text else [],
+            "language": detected or "en",
+        },
+        _asr_backend="external",
+        _qwen_align=True,
+    )
     _stash_language_name(result, detected or language)
     return result
 
 
 def _transcribe_chat(
     audio: np.ndarray, language: Optional[str], context: Optional[str]
-) -> dict:
+) -> Result:
     url = f"{BASE_URL}/chat/completions"
     instruction = CHAT_INSTRUCTION
     if language:
@@ -462,21 +472,23 @@ def _transcribe_chat(
         if text:
             segments.append({"start": start_s, "end": end_s, "text": text})
 
-    result = {
-        "segments": segments,
-        "language": language or "en",
-        "_asr_backend": "external",
-        "_qwen_align": True,
-    }
+    result = Result(
+        payload={
+            "segments": segments,
+            "language": language or "en",
+        },
+        _asr_backend="external",
+        _qwen_align=True,
+    )
     _stash_language_name(result, language)
     return result
 
 
-def _stash_language_name(result: dict, language: Optional[str]) -> None:
+def _stash_language_name(result: Result, language: Optional[str]) -> None:
     """Store the full language name the Qwen aligner expects, when known."""
     try:
         from app.qwen3_backend import _language_name
 
-        result["_language_name"] = _language_name(language)
+        result._language_name = _language_name(language)
     except Exception:
-        result["_language_name"] = None
+        result._language_name = None

@@ -21,6 +21,8 @@ import threading
 import time
 from typing import List, Optional, Tuple
 
+from app.pipeline_run import Result
+
 import numpy as np
 import torch
 
@@ -199,9 +201,9 @@ def transcribe(
     language: Optional[str] = None,
     context: Optional[str] = None,
     need_word_timestamps: bool = False,
-) -> dict:
-    """Transcribe audio in chunks. Returns a whisperx-shaped result dict
-    with one segment per chunk (word timestamps come from align()).
+) -> Result:
+    """Transcribe audio in chunks. Returns a Result with one segment per
+    chunk (word timestamps come from align()).
 
     `need_word_timestamps` is only used in the external backend."""
     processor, model = _load_asr()
@@ -292,12 +294,15 @@ def transcribe(
             f"{len(text)} chars, language={chunk_lang}"
         )
 
-    return {
+    payload = {
         "segments": segments,
         "language": _language_code(detected_name) or (language or "en"),
-        "_asr_backend": "qwen3",
-        "_language_name": detected_name,
     }
+    return Result(
+        payload=payload,
+        _asr_backend="qwen3",
+        _language_name=detected_name,
+    )
 
 
 _PUNCT = ".,!?;:)\"'。！？，、；：”’"
@@ -387,34 +392,34 @@ def _words_to_segments(
     return out
 
 
-def resegment_by_speaker(result: dict) -> dict:
+def resegment_by_speaker(result: Result) -> Result:
     """Rebuild segments after diarization so each segment holds a single
     speaker's turn. The pre-diarization segments may span several speakers
     because they were built from silence gaps alone.
 
-    Words are collected from the segments, NOT from result["word_segments"]:
+    Words are collected from the segments, NOT from result.payload["word_segments"]:
     assign_word_speakers labels the segment word dicts in place, and in Ray
     Serve's split pipeline the result crosses process boundaries, so
     word_segments is a separate unlabeled copy rather than the same objects.
     """
     words = [
-        w for seg in result.get("segments", []) for w in seg.get("words", [])
+        w for seg in result.payload.get("segments", []) for w in seg.get("words", [])
     ]
     if not any("start" in w and "end" in w for w in words):
         return result
-    result["segments"] = _words_to_segments(words)
-    result["word_segments"] = [w for w in words if "start" in w and "end" in w]
+    result.payload["segments"] = _words_to_segments(words)
+    result.payload["word_segments"] = [w for w in words if "start" in w and "end" in w]
     return result
 
 
-def align(audio: np.ndarray, result: dict) -> dict:
+def align(audio: np.ndarray, result: Result) -> Result:
     """Run the Qwen3 forced aligner over each transcribed chunk and
     rebuild segments from word timestamps."""
     processor, model = _load_aligner()
 
-    lang_name = _aligner_language(result.get("_language_name"))
+    lang_name = _aligner_language(result._language_name)
     words: List[dict] = []
-    for seg in result.get("segments", []):
+    for seg in result.payload.get("segments", []):
         text = seg.get("text", "").strip()
         if not text:
             continue
@@ -466,6 +471,6 @@ def align(audio: np.ndarray, result: dict) -> dict:
             )
 
     if words:
-        result["segments"] = _words_to_segments(words)
-        result["word_segments"] = words
+        result.payload["segments"] = _words_to_segments(words)
+        result.payload["word_segments"] = words
     return result

@@ -31,9 +31,9 @@ from ray import serve
 
 from app.pipeline import (
     run_pipeline as _run_pipeline,
-    transcribe as _transcribe,
-    align as _align,
-    diarize as _diarize,
+    legacy_transcribe as _transcribe,
+    legacy_align as _align,
+    legacy_diarize as _diarize,
     load_whisper_model,
     load_align_model,
     preload_diarization_pipeline,

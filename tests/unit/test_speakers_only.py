@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app import jobs as jobs_mod
 from app import response_format
+from app.pipeline_run import Result
 from test_diarize_direct import AUDIO, Model
 from test_model_selection import fresh  # noqa: F401  (fixture)
 
@@ -19,31 +20,31 @@ def speakers(p, monkeypatch, model, **kwargs):
     monkeypatch.setattr(p, "align", not_run)
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: types.SimpleNamespace(model=model))
     monkeypatch.setattr(p.torch, "from_numpy", lambda array: array, raising=False)
-    return p.run_pipeline(AUDIO, task="diarize", **kwargs)
+    return p.diarize(AUDIO, Result(payload={"task": "diarize"}), **kwargs)
 
 
 @pytest.mark.parametrize("resegment", ["false", "true"])
 def test_the_turns_are_returned_with_and_without_overlaps(fresh, monkeypatch, resegment):
     p, model = fresh(HF_TOKEN="hf_test", RESEGMENT_BY_SPEAKER=resegment), Model()
-    result, embeddings = speakers(p, monkeypatch, model, min_speakers=2, max_speakers=4,
-                                  return_speaker_embeddings=True)
-    assert result == {
+    result = speakers(p, monkeypatch, model, min_speakers=2, max_speakers=4,
+                      return_speaker_embeddings=True)
+    assert result.payload == {
         "task": "diarize",
         "duration": 1.0,
         "turns": [{"start": 0.0, "end": 6.0, "speaker": "SPEAKER_00"},
                   {"start": 4.0, "end": 10.0, "speaker": "SPEAKER_01"}],
         "exclusive_turns": [{"start": 0.0, "end": 5.0, "speaker": "SPEAKER_00"},
                             {"start": 5.0, "end": 10.0, "speaker": "SPEAKER_01"}],
-        "_diarization": {"status": "ok"},
     }
-    assert embeddings == {"SPEAKER_00": [1.0], "SPEAKER_01": [2.0]}
+    assert result.diarization_status == {"status": "ok"}
+    assert result.speaker_embeddings == {"SPEAKER_00": [1.0], "SPEAKER_01": [2.0]}
     assert model.calls == [{"min_speakers": 2, "max_speakers": 4}]
 
 
 def test_out_of_memory_is_retried(fresh, monkeypatch):
     p, model = fresh(HF_TOKEN="hf_test"), Model([RuntimeError("CUDA out of memory")])
-    result, _ = speakers(p, monkeypatch, model)
-    assert len(result["turns"]) == 2 and len(model.calls) == 2
+    result = speakers(p, monkeypatch, model)
+    assert len(result.payload["turns"]) == 2 and len(model.calls) == 2
 
 
 def test_a_failure_is_an_error_without_a_transcript_to_return(fresh, monkeypatch):

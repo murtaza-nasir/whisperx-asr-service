@@ -214,7 +214,7 @@ def test_transcribe_without_a_model_uses_the_default(fresh, fake_loader):
     p = fresh(PRELOAD_MODEL="")
     result = p.transcribe(np.zeros(16000, dtype=np.float32), model_name=None)
     assert fake_loader == ["large-v3"]
-    assert result["model"] == "large-v3"
+    assert result.payload["model"] == "large-v3"
     assert p._whisper_models_in_use == {}
 
 

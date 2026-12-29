@@ -40,8 +40,8 @@ from app.pipeline import (
     resolve_model_name,
     validate_task,
     validate_language,
-    transcribe as pipeline_transcribe,
-    align as pipeline_align,
+    legacy_transcribe as pipeline_transcribe,
+    legacy_align as pipeline_align,
     _whisper_models as loaded_models,
 )
 from app.queue import QueueFull, run_in_queue

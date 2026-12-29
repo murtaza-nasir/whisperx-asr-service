@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from app import cancellation
+from app.pipeline_run import Result
 from test_model_selection import fresh  # noqa: F401  (fixture)
 
 AUDIO = np.zeros(16000, np.float32)
@@ -15,8 +16,12 @@ OOM = RuntimeError("CUDA failed with error out of memory")
 AFTER_OOM = RuntimeError("parallel_for failed: cudaErrorInvalidDevice: invalid device ordinal")
 
 
-def result(language="de"):
+def raw_result(language="de"):
     return {"language": language, "segments": [{"text": "hallo", "start": 0.0, "end": 1.0}]}
+
+
+def result(language="de"):
+    return Result(payload=raw_result(language))
 
 
 def aligner(p, monkeypatch, *actions):
@@ -36,30 +41,30 @@ def test_the_language_is_kept_after_alignment(fresh, monkeypatch):
     p = fresh()
     aligner(p, monkeypatch)
     aligned = p.align(AUDIO, result())
-    assert aligned["language"] == "de"
-    assert aligned["_alignment"] == {"status": "ok"}
+    assert aligned.payload["language"] == "de"
+    assert aligned.alignment_status == {"status": "ok"}
 
 
 def test_a_failed_alignment_is_reported(fresh, monkeypatch):
     p = fresh()
     aligner(p, monkeypatch, ValueError("broken"))
     aligned = p.align(AUDIO, result())
-    assert aligned["_alignment"] == {"status": "failed", "error": "broken"}
-    assert aligned["segments"][0]["text"] == "hallo"
+    assert aligned.alignment_status == {"status": "failed", "error": "broken"}
+    assert aligned.payload["segments"][0]["text"] == "hallo"
 
 
 def test_a_language_without_a_model_is_unavailable(fresh, monkeypatch):
     p = fresh()
     aligner(p, monkeypatch, ValueError("No default align-model for language: xx"))
-    assert p.align(AUDIO, result("xx"))["_alignment"]["status"] == "unavailable"
+    assert p.align(AUDIO, result("xx")).alignment_status["status"] == "unavailable"
 
 
 def test_alignment_is_retried_once_after_out_of_memory(fresh, monkeypatch):
     p = fresh()
     aligner(p, monkeypatch, OOM)
-    assert p.align(AUDIO, result())["_alignment"] == {"status": "ok"}
+    assert p.align(AUDIO, result()).alignment_status == {"status": "ok"}
     aligner(p, monkeypatch, OOM, OOM)
-    assert p.align(AUDIO, result())["_alignment"]["status"] == "failed"
+    assert p.align(AUDIO, result()).alignment_status["status"] == "failed"
 
 
 def test_a_cancel_is_not_taken_for_a_failed_alignment(fresh, monkeypatch, tmp_path):
@@ -83,7 +88,7 @@ class Whisper:
         if self.failures:
             raise self.failures.pop(0)
         self.tokenizer = None
-        return result()
+        return raw_result()
 
 
 def test_transcription_is_retried_with_smaller_batches(fresh):
@@ -112,7 +117,7 @@ def test_the_alignment_status_is_in_the_response(fresh, module):
     fresh()
     from app.request_flow import alignment_field
     from app.response_format import format_asr_response
-    failed = dict(result(), _alignment={"status": "failed", "error": "x"})
+    failed = dict(raw_result(), _alignment={"status": "failed", "error": "x"})
     body = json.loads(format_asr_response(failed, "de", "json", alignment=alignment_field(failed)).body)
     assert body["alignment"] == {"status": "failed", "error": "x"}
     assert "_alignment" not in failed
@@ -135,13 +140,15 @@ def test_the_error_is_also_retried_when_an_earlier_request_ran_out_of_memory(fre
 
 def provider_result():
     words = [{"word": "a", "start": 0.0, "end": 0.5}, {"word": "b", "start": 0.6, "end": 1.0}]
-    return {
-        "language": "en",
-        "segments": [{"text": "a b", "start": 0.0, "end": 1.0,
-                      "words": [dict(w) for w in words]}],
-        "word_segments": list(words),
-        "_provider_words": True,
-    }
+    return Result(
+        payload={
+            "language": "en",
+            "segments": [{"text": "a b", "start": 0.0, "end": 1.0,
+                          "words": [dict(w) for w in words]}],
+            "word_segments": list(words),
+        },
+        _provider_words=True,
+    )
 
 
 def test_provider_words_skip_local_alignment_and_report_the_source(fresh, monkeypatch):
@@ -153,8 +160,9 @@ def test_provider_words_skip_local_alignment_and_report_the_source(fresh, monkey
     monkeypatch.setattr(p, "load_align_model", forbidden)
     monkeypatch.setattr(p.whisperx, "align", forbidden)
     aligned = p.align(AUDIO, provider_result())
-    assert aligned["_alignment"] == {"status": "ok", "source": "provider"}
-    assert aligned["segments"][0]["words"][1]["word"] == "b"
+    assert aligned.alignment_status == {"status": "ok", "source": "provider"}
+    assert aligned.payload["segments"][0]["words"][1]["word"] == "b"
+    assert "_provider_words" not in aligned.payload
 
 
 def test_the_qwen_setting_wins_over_provider_words(fresh, monkeypatch):
@@ -164,7 +172,8 @@ def test_the_qwen_setting_wins_over_provider_words(fresh, monkeypatch):
 
     def fake_align(audio, res):
         calls.append(res)
-        return {**res, "_aligned_by": "qwen"}
+        res.payload = {**res.payload, "_aligned_by": "qwen"}
+        return res
 
     fake_qwen.align = fake_align
     monkeypatch.setitem(sys.modules, "app.qwen3_backend", fake_qwen)
@@ -174,9 +183,10 @@ def test_the_qwen_setting_wins_over_provider_words(fresh, monkeypatch):
     import app as app_package
 
     monkeypatch.setattr(app_package, "qwen3_backend", fake_qwen, raising=False)
-    res = dict(provider_result(), _qwen_align=True)
+    res = Result(payload=provider_result().payload,
+                 _provider_words=True, _qwen_align=True)
     aligned = p._align_once(AUDIO, res)
-    assert aligned["_aligned_by"] == "qwen"
+    assert aligned.payload["_aligned_by"] == "qwen"
     assert calls
 
 
@@ -188,11 +198,16 @@ def test_run_pipeline_signals_word_need_and_strips_unrequested_words(fresh, monk
         seen.append(kwargs)
         return provider_result()
 
+    def fake_align(audio, res):
+        res.alignment_status = {"status": "ok", "source": "provider"}
+        return res
+
+    def fake_diarize(audio, res, **kw):
+        return res
+
     monkeypatch.setattr(p, "transcribe", fake_transcribe)
-    monkeypatch.setattr(
-        p, "align",
-        lambda audio, res: {**res, "_alignment": {"status": "ok", "source": "provider"}})
-    monkeypatch.setattr(p, "diarize", lambda audio, res, **kw: (res, None))
+    monkeypatch.setattr(p, "align", fake_align)
+    monkeypatch.setattr(p, "diarize", fake_diarize)
 
     kept, _ = p.run_pipeline(AUDIO, word_timestamps=True, should_diarize=False)
     assert seen[-1]["need_word_timestamps"] is True
