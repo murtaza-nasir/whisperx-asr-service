@@ -7,6 +7,7 @@ whisperx decoder when ffmpeg is missing).
 
 import asyncio
 import io
+import json
 import math
 import os
 import struct
@@ -279,3 +280,170 @@ def test_health_is_503_when_the_job_disk_is_low(app_for):
             assert body["status"] == "degraded" and "disk" in body["reasons"][0]
 
     asyncio.run(scenario())
+
+def test_an_async_job_runs_through_the_planner_and_stores_the_result(app_for, monkeypatch):
+    app, _, jobs_dir = app_for()
+    import app.pipeline as pipeline
+    from app.pipeline_run import Result
+
+    seen = []
+    word = {"word": "hi", "start": 0.0, "end": 1.0}
+
+    def fake_transcribe(audio, **kwargs):
+        seen.append(("transcribe", kwargs))
+        return Result(
+            payload={
+                "language": "en",
+                "segments": [{"text": "hi", "start": 0.0, "end": 1.0,
+                              "words": [dict(word)]}],
+                "word_segments": [dict(word)],
+            },
+            _provider_words=True,
+        )
+
+    def fake_align(audio, result):
+        seen.append(("align",))
+        return result
+
+    def fake_diarize(audio, result, **kwargs):
+        seen.append(("diarize",))
+        return result
+
+    monkeypatch.setattr(pipeline, "transcribe", fake_transcribe)
+    monkeypatch.setattr(pipeline, "align", fake_align)
+    monkeypatch.setattr(pipeline, "diarize", fake_diarize)
+
+    async def scenario():
+        async with _client(app) as c:
+            r = await c.post(
+                "/jobs",
+                params={"diarize": "false", "word_timestamps": "true"},
+                files={"audio_file": ("a.wav", _wav(1.0), "audio/wav")},
+            )
+            assert r.status_code == 202, r.text
+            job_id = r.json()["job_id"]
+            for _ in range(200):
+                body = (await c.get(f"/jobs/{job_id}")).json()
+                if body["status"] in ("done", "error"):
+                    break
+                await asyncio.sleep(0.02)
+            assert body["status"] == "done", body
+            response = await c.get(f"/jobs/{job_id}/result")
+            assert response.status_code == 200, response.text
+            raw = json.loads(open(os.path.join(
+                str(jobs_dir), job_id, "result.json")).read())
+            return response.json(), raw
+
+    body, raw = asyncio.run(scenario())
+    assert [entry[0] for entry in seen] == ["transcribe"]
+    assert seen[0][1]["need_word_timestamps"] is True
+    assert body["alignment"] == {"status": "ok", "source": "provider"}
+    assert set(raw) == {"result", "speaker_embeddings"}
+    assert raw["result"]["_alignment"] == {"status": "ok", "source": "provider"}
+    assert "_provider_words" not in raw["result"]
+    assert "_asr_backend" not in raw["result"]
+
+
+def test_a_speakers_only_job_runs_only_diarize_and_is_json_only(app_for, monkeypatch):
+    app, _, _ = app_for(HF_TOKEN="test-token")
+    import app.pipeline as pipeline
+    from app.pipeline_run import Result
+
+    seen = []
+
+    def fake_transcribe(audio, **kwargs):
+        raise AssertionError("task=diarize must not transcribe")
+
+    def fake_align(audio, result):
+        raise AssertionError("task=diarize must not align")
+
+    def fake_diarize(audio, result, **kwargs):
+        seen.append((dict(result.payload), kwargs))
+        result.payload["turns"] = [
+            {"start": 0.0, "end": 1.0, "speaker": "SPEAKER_00"},
+        ]
+        result.payload["duration"] = 1.0
+        result.diarization_status = {"status": "ok"}
+        return result
+
+    monkeypatch.setattr(pipeline, "transcribe", fake_transcribe)
+    monkeypatch.setattr(pipeline, "align", fake_align)
+    monkeypatch.setattr(pipeline, "diarize", fake_diarize)
+
+    async def scenario():
+        async with _client(app) as c:
+            r = await c.post(
+                "/jobs",
+                params={"task": "diarize"},
+                files={"audio_file": ("a.wav", _wav(1.0), "audio/wav")},
+            )
+            assert r.status_code == 202, r.text
+            job_id = r.json()["job_id"]
+            for _ in range(200):
+                body = (await c.get(f"/jobs/{job_id}")).json()
+                if body["status"] in ("done", "error"):
+                    break
+                await asyncio.sleep(0.02)
+            assert body["status"] == "done", body
+            response = await c.get(f"/jobs/{job_id}/result")
+            rejected = await c.get(f"/jobs/{job_id}/result",
+                                   params={"output_format": "srt"})
+            return response, rejected
+
+    response, rejected = asyncio.run(scenario())
+    assert response.status_code == 200, response.text
+    assert response.json()["task"] == "diarize"
+    assert response.json()["turns"][0]["speaker"] == "SPEAKER_00"
+    assert response.json()["diarization"] == {"status": "ok"}
+    assert rejected.status_code == 400
+    assert len(seen) == 1
+    assert seen[0][0] == {"task": "diarize"}
+    assert seen[0][1] == {
+        "num_speakers": None,
+        "min_speakers": None,
+        "max_speakers": None,
+        "return_speaker_embeddings": False,
+    }
+
+def test_a_legacy_stored_job_result_is_readable_over_http(app_for):
+    app, _, _ = app_for()
+    import app.main as main
+    import app.jobs as jobs_mod
+
+    manager = main.get_jobs()
+    job = manager.store.create(
+        params={"model": "tiny", "language": "en"},
+        key="legacy",
+        filename="a.wav",
+    )
+    os.makedirs(job.dir, exist_ok=True)
+    job.status = jobs_mod.DONE
+    job.started_at = job.created_at
+    job.finished_at = time.time()
+    job.audio_seconds = 1.0
+    job.save()
+    with open(job.result_path, "w") as handle:
+        json.dump({
+            "result": {
+                "language": "de",
+                "segments": [{"start": 0.0, "end": 1.0, "text": "hallo",
+                              "speaker": "SPEAKER_00"}],
+                "_diarization": {"status": "ok"},
+                "_alignment": {"status": "ok", "source": "provider"},
+            },
+            "speaker_embeddings": {"SPEAKER_00": [0.5]},
+        }, handle)
+
+    async def scenario():
+        async with _client(app) as c:
+            return await c.get(f"/jobs/{job.id}/result",
+                               params={"output_format": "json"})
+
+    response = asyncio.run(scenario())
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["language"] == "de"
+    assert body["segments"][0]["speaker"] == "SPEAKER_00"
+    assert body["diarization"] == {"status": "ok"}
+    assert body["alignment"] == {"status": "ok", "source": "provider"}
+    assert response.headers["x-diarization-status"] == "ok"

@@ -498,16 +498,17 @@ class ASRIngress:
         if job.status != jobs_mod.DONE:
             return JSONResponse(status_code=409, content=self._jobs.snapshot(job))
         try:
-            payload = job.load_result()
+            result = job.load_result()
         except (OSError, ValueError):
             return not_found_response(job_id)
-        result = payload.get("result") or {}
-        embeddings = payload.get("speaker_embeddings")
-        detected_language = result.get("language", job.params.get("language") or "en")
+        detected_language = result.payload.get(
+            "language", job.params.get("language") or "en"
+        )
         diarization, diarization_header = diarization_fields(result)
         response = self._format_asr_response(
             result, detected_language, output_format,
-            bool(job.params.get("return_speaker_embeddings")), embeddings, diarization,
+            bool(job.params.get("return_speaker_embeddings")),
+            result.speaker_embeddings, diarization,
             alignment_field(result),
         )
         if diarization_header:

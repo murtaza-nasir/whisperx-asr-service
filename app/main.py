@@ -35,7 +35,6 @@ from app.pipeline import (
     InvalidLanguageError,
     load_whisper_model,
     clear_gpu_memory,
-    run_pipeline,
     resolve_model_name,
     validate_task,
     diarization_available,
@@ -49,7 +48,6 @@ from app.pipeline import (
 from app.local_stages import LocalStageExecutor
 from app.pipeline_run import (
     PipelineRequest,
-    decode_result,
     run_pipeline as run_planned_pipeline,
 )
 from app.queue import QueueFull, run_in_queue, get_queue_metrics
@@ -122,12 +120,6 @@ app.add_middleware(auth.ApiKeyMiddleware)
 auth.add_to_docs(app)
 
 
-def _run_pipeline_on_file(pcm_path, **kwargs):
-    """Worker-thread entry: load the decoded job file, then run the pipeline."""
-    with cancellation.watching(pcm_path):
-        return run_pipeline(load_pcm(pcm_path), **kwargs)
-
-
 def _run_planned_on_file(pcm_path, request):
     """Worker-thread entry: load the decoded file and run the Pipeline planner."""
     with cancellation.watching(pcm_path):
@@ -139,16 +131,13 @@ def _run_planned_on_file(pcm_path, request):
 async def _execute_job(pcm_path, params, progress):
     """Stage runner for one asynchronous job in simple mode.
 
-    Simple mode runs the whole pipeline in one call, so there is one stage.
-    MAX_QUEUE_SIZE is not applied to jobs; their number is limited by
-    MAX_ASYNC_JOBS.
+    Simple mode runs the whole pipeline in one call through the planner, so
+    there is one coarse stage. MAX_QUEUE_SIZE is not applied to jobs; their
+    number is limited by MAX_ASYNC_JOBS.
     """
     progress("diarize" if jobs_mod.speakers_only(params) else "pipeline")
-    result, speaker_embeddings = await run_in_queue(
-        _run_pipeline_on_file,
-        pcm_path,
-        enforce_limit=False,
-        model_name=params.get("model"),
+    pipeline_request = PipelineRequest(
+        model=params.get("model"),
         language=params.get("language"),
         task=params.get("task") or "transcribe",
         initial_prompt=params.get("initial_prompt"),
@@ -160,7 +149,12 @@ async def _execute_job(pcm_path, params, progress):
         max_speakers=params.get("max_speakers"),
         return_speaker_embeddings=params.get("return_speaker_embeddings", False),
     )
-    return result, speaker_embeddings, {}
+    return await run_in_queue(
+        _run_planned_on_file,
+        pcm_path,
+        pipeline_request,
+        enforce_limit=False,
+    )
 
 
 _jobs: Optional[JobManager] = None
@@ -491,10 +485,9 @@ async def job_result(job_id: str, output_format: str = Query("json"),
     if job.status != jobs_mod.DONE:
         return JSONResponse(status_code=409, content=manager.snapshot(job))
     try:
-        payload = job.load_result()
+        result = job.load_result()
     except (OSError, ValueError):
         return not_found_response(job_id)
-    result = decode_result(payload)
     detected_language = result.payload.get(
         "language", job.params.get("language") or "en"
     )
