@@ -36,7 +36,7 @@ def _wav(seconds=2.0, rate=16000):
 
 @pytest.fixture
 def app_for(monkeypatch, tmp_path):
-    def _make(pipeline_seconds=0.0, result_extra=None, **env):
+    def _make(pipeline_seconds=0.0, diarization_status=None, **env):
         for key in MODEL_ENV + LIMIT_ENV:
             monkeypatch.delenv(key, raising=False)
         monkeypatch.setenv("JOB_DIR", str(tmp_path / "jobs"))
@@ -45,24 +45,34 @@ def app_for(monkeypatch, tmp_path):
         _drop_app_modules()
         import app.main as main
         import app.openai_compat as oc
+        import app.pipeline as pipeline
+        from app.pipeline_run import Result
         os.makedirs(str(tmp_path / "jobs"), exist_ok=True)
         calls = []
 
-        def fake_pipeline(audio, model_name=None, **kwargs):
+        def fake_transcribe(audio, **kwargs):
             calls.append(len(audio))
             time.sleep(pipeline_seconds)
-            result = {"language": "en", "segments": [{"text": "hi", "start": 0.0, "end": 1.0}],
-                      "word_segments": []}
-            result.update(result_extra or {})
-            return result, None
+            return Result(payload={
+                "language": "en",
+                "segments": [{"text": "hi", "start": 0.0, "end": 1.0}],
+                "word_segments": [],
+            })
 
-        def fake_transcribe_and_align(audio, model, *args, **kwargs):
-            calls.append(audio)
-            time.sleep(pipeline_seconds)
-            return {"language": "en", "segments": [{"text": "hi", "start": 0.0, "end": 1.0}]}
+        def fake_align(audio, result):
+            return result
 
-        monkeypatch.setattr(main, "run_pipeline", fake_pipeline)
-        monkeypatch.setattr(oc, "_run_transcribe_and_align", fake_transcribe_and_align)
+        def fake_diarize(audio, result, **kwargs):
+            return Result(
+                payload=result.payload,
+                speaker_embeddings=result.speaker_embeddings,
+                diarization_status=diarization_status or result.diarization_status,
+                alignment_status=result.alignment_status,
+            )
+
+        monkeypatch.setattr(pipeline, "transcribe", fake_transcribe)
+        monkeypatch.setattr(pipeline, "align", fake_align)
+        monkeypatch.setattr(pipeline, "diarize", fake_diarize)
         return main.app, calls, tmp_path / "jobs"
     yield _make
     _drop_app_modules()
@@ -91,18 +101,18 @@ def test_the_stage_gets_the_decoded_audio_and_the_job_dir_is_removed(app_for):
 
     asyncio.run(scenario())
     assert calls[0] == 32000                     # 2 s at 16 kHz, loaded in the worker
-    assert isinstance(calls[1], str) and calls[1].endswith("audio.s16")
+    assert calls[1] == 16000                     # 1 s at 16 kHz
     assert os.listdir(jobs) == []
 
 
 def test_the_job_dir_is_removed_when_the_pipeline_fails(app_for, monkeypatch):
     app, _, jobs = app_for()
-    import app.main as main
+    import app.pipeline as pipeline
 
     def broken(*a, **k):
         raise RuntimeError("stage failed")
 
-    monkeypatch.setattr(main, "run_pipeline", broken)
+    monkeypatch.setattr(pipeline, "transcribe", broken)
 
     async def scenario():
         async with _client(app) as c:
@@ -243,7 +253,9 @@ def test_queue_full_is_a_503_not_a_500_on_both_sync_endpoints(app_for, monkeypat
 
 @pytest.mark.parametrize("output", ["json", "text", "srt"])
 def test_a_failed_diarization_is_reported(app_for, output):
-    app, _, _ = app_for(result_extra={"_diarization": {"status": "failed", "error": "CUDA out of memory"}})
+    app, _, _ = app_for(
+        diarization_status={"status": "failed", "error": "CUDA out of memory"}
+    )
 
     async def scenario():
         async with _client(app) as c:

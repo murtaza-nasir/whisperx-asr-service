@@ -40,29 +40,47 @@ def check_output_format(output_format: str, task: str = "transcribe") -> None:
                             detail=f"Only output_format=json is available with task={DIARIZE_TASK}.")
 
 
-def format_asr_response(result: dict, detected_language: str, output_format: str,
+def _as_result(value):
+    """Read a Result, or wrap a legacy dictionary through the Result contract."""
+    if hasattr(value, "payload") and hasattr(value, "diarization_status"):
+        return value
+    from app.pipeline_run import Result
+
+    return Result(payload=value)
+
+
+def format_asr_response(result, detected_language: str, output_format: str,
                         return_speaker_embeddings: bool = False,
                         speaker_embeddings=None, diarization=None,
                         headers: Optional[dict] = None, alignment=None) -> JSONResponse:
     from app.pipeline import format_timestamp, sanitize_float_values
 
-    if result.get("task") == DIARIZE_TASK:
+    result = _as_result(result)
+    payload = result.payload
+    if speaker_embeddings is None:
+        speaker_embeddings = result.speaker_embeddings
+    if diarization is None:
+        diarization = result.diarization_status
+    if alignment is None:
+        alignment = result.alignment_status
+
+    if payload.get("task") == DIARIZE_TASK:
         check_output_format(output_format, DIARIZE_TASK)
-        response_data = dict(result)
+        response_data = dict(payload)
         if return_speaker_embeddings and speaker_embeddings:
             response_data["speaker_embeddings"] = sanitize_float_values(speaker_embeddings)
         if diarization:
             response_data["diarization"] = diarization
         return JSONResponse(content=response_data, headers=headers)
 
-    segments = result.get("segments", [])
+    segments = payload.get("segments", [])
 
     if output_format == "json":
         response_data = {
             "text": segments,
             "language": detected_language,
             "segments": segments,
-            "word_segments": result.get("word_segments", []),
+            "word_segments": payload.get("word_segments", []),
         }
         if return_speaker_embeddings and speaker_embeddings:
             response_data["speaker_embeddings"] = sanitize_float_values(speaker_embeddings)

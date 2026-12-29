@@ -3,6 +3,7 @@ WhisperX ASR API Service
 Compatible with openai-whisper-asr-webservice API endpoints
 """
 
+import asyncio
 import os
 import time
 import logging
@@ -34,8 +35,6 @@ from app.pipeline import (
     InvalidLanguageError,
     load_whisper_model,
     clear_gpu_memory,
-    format_timestamp,
-    sanitize_float_values,
     run_pipeline,
     resolve_model_name,
     validate_task,
@@ -46,6 +45,12 @@ from app.pipeline import (
     DIARIZE_BACKEND,
     DiarizationError,
     _whisper_models as loaded_models,
+)
+from app.local_stages import LocalStageExecutor
+from app.pipeline_run import (
+    PipelineRequest,
+    decode_result,
+    run_pipeline as run_planned_pipeline,
 )
 from app.queue import QueueFull, run_in_queue, get_queue_metrics
 from app import metrics as prom_metrics
@@ -121,6 +126,14 @@ def _run_pipeline_on_file(pcm_path, **kwargs):
     """Worker-thread entry: load the decoded job file, then run the pipeline."""
     with cancellation.watching(pcm_path):
         return run_pipeline(load_pcm(pcm_path), **kwargs)
+
+
+def _run_planned_on_file(pcm_path, request):
+    """Worker-thread entry: load the decoded file and run the Pipeline planner."""
+    with cancellation.watching(pcm_path):
+        return asyncio.run(run_planned_pipeline(
+            load_pcm(pcm_path), request, LocalStageExecutor()
+        ))
 
 
 async def _execute_job(pcm_path, params, progress):
@@ -263,10 +276,8 @@ async def transcribe_audio(
             )
 
             # Run pipeline through the async queue (GPU semaphore)
-            result, speaker_embeddings = await run_in_queue(
-                _run_pipeline_on_file,
-                job.pcm_path,
-                model_name=model,
+            pipeline_request = PipelineRequest(
+                model=model,
                 language=language,
                 task=task,
                 initial_prompt=initial_prompt,
@@ -278,89 +289,23 @@ async def transcribe_audio(
                 max_speakers=max_speakers,
                 return_speaker_embeddings=return_speaker_embeddings,
             )
+            result = await run_in_queue(
+                _run_planned_on_file,
+                job.pcm_path,
+                pipeline_request,
+            )
 
-        detected_language = result.get("language", language or "en")
+        detected_language = result.payload.get("language", language or "en")
         diarization, diarization_header = diarization_fields(result)
         alignment = alignment_field(result)
         headers = {"X-Diarization-Status": diarization_header} if diarization_header else None
 
-        if jobs_mod.speakers_only(result):
-            metric_status = "ok"
-            return format_asr_response(result, detected_language, output_format,
-                                       return_speaker_embeddings, speaker_embeddings,
-                                       diarization, headers=headers)
-
-        # Format output based on requested format
-        if output_format == "json":
-            response_data = {
-                "text": result.get("segments", []),
-                "language": detected_language,
-                "segments": result.get("segments", []),
-                "word_segments": result.get("word_segments", [])
-            }
-
-            if return_speaker_embeddings and speaker_embeddings:
-                response_data["speaker_embeddings"] = sanitize_float_values(speaker_embeddings)
-                logger.info(f"Including speaker embeddings in response: {list(speaker_embeddings.keys())}")
-            if diarization:
-                response_data["diarization"] = diarization
-            if alignment:
-                response_data["alignment"] = alignment
-
-            metric_status = "ok"
-            return JSONResponse(content=response_data, headers=headers)
-
-        elif output_format == "text":
-            text = " ".join([seg.get("text", "") for seg in result.get("segments", [])])
-            metric_status = "ok"
-            return JSONResponse(content={"text": text}, headers=headers)
-
-        elif output_format == "srt":
-            srt_content = []
-            for i, segment in enumerate(result.get("segments", []), 1):
-                start_time = format_timestamp(segment.get("start", 0))
-                end_time = format_timestamp(segment.get("end", 0))
-                text = segment.get("text", "").strip()
-                speaker = segment.get("speaker", "")
-
-                if speaker:
-                    text = f"[{speaker}] {text}"
-
-                srt_content.append(f"{i}\n{start_time} --> {end_time}\n{text}\n")
-
-            metric_status = "ok"
-            return JSONResponse(content={"srt": "\n".join(srt_content)}, headers=headers)
-
-        elif output_format == "vtt":
-            vtt_content = ["WEBVTT\n"]
-            for segment in result.get("segments", []):
-                start_time = format_timestamp(segment.get("start", 0)).replace(',', '.')
-                end_time = format_timestamp(segment.get("end", 0)).replace(',', '.')
-                text = segment.get("text", "").strip()
-                speaker = segment.get("speaker", "")
-
-                if speaker:
-                    text = f"[{speaker}] {text}"
-
-                vtt_content.append(f"{start_time} --> {end_time}\n{text}\n")
-
-            metric_status = "ok"
-            return JSONResponse(content={"vtt": "\n".join(vtt_content)}, headers=headers)
-
-        elif output_format == "tsv":
-            tsv_content = ["start\tend\ttext\tspeaker"]
-            for segment in result.get("segments", []):
-                start = segment.get("start", 0)
-                end = segment.get("end", 0)
-                text = segment.get("text", "").strip()
-                speaker = segment.get("speaker", "")
-                tsv_content.append(f"{start}\t{end}\t{text}\t{speaker}")
-
-            metric_status = "ok"
-            return JSONResponse(content={"tsv": "\n".join(tsv_content)}, headers=headers)
-
-        else:
-            raise HTTPException(status_code=400, detail=f"Unsupported output format: {output_format}")
+        metric_status = "ok"
+        return format_asr_response(
+            result, detected_language, output_format,
+            return_speaker_embeddings, result.speaker_embeddings,
+            diarization, headers=headers, alignment=alignment,
+        )
 
     except HTTPException as e:
         metric_status = f"http_{e.status_code}"
@@ -549,15 +494,16 @@ async def job_result(job_id: str, output_format: str = Query("json"),
         payload = job.load_result()
     except (OSError, ValueError):
         return not_found_response(job_id)
-    result = payload.get("result") or {}
-    embeddings = payload.get("speaker_embeddings")
-    detected_language = result.get("language", job.params.get("language") or "en")
+    result = decode_result(payload)
+    detected_language = result.payload.get(
+        "language", job.params.get("language") or "en"
+    )
     diarization, diarization_header = diarization_fields(result)
     headers = {"X-Diarization-Status": diarization_header} if diarization_header else None
     return format_asr_response(
         result, detected_language, output_format,
-        bool(job.params.get("return_speaker_embeddings")), embeddings, diarization,
-        headers=headers,
+        bool(job.params.get("return_speaker_embeddings")), result.speaker_embeddings,
+        diarization, headers=headers,
         alignment=alignment_field(result),
     )
 

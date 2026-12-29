@@ -114,13 +114,17 @@ def test_the_smallest_batch_fails_for_good(fresh):
 @pytest.mark.parametrize("module", ["app.main", "app.response_format"])
 def test_the_alignment_status_is_in_the_response(fresh, module):
     import json
-    fresh()
+    fresh(module)
     from app.request_flow import alignment_field
     from app.response_format import format_asr_response
-    failed = dict(raw_result(), _alignment={"status": "failed", "error": "x"})
-    body = json.loads(format_asr_response(failed, "de", "json", alignment=alignment_field(failed)).body)
+    failed = Result(
+        payload=raw_result(),
+        alignment_status={"status": "failed", "error": "x"},
+    )
+    body = json.loads(format_asr_response(
+        failed, "de", "json", alignment=alignment_field(failed)
+    ).body)
     assert body["alignment"] == {"status": "failed", "error": "x"}
-    assert "_alignment" not in failed
 
 
 def test_the_error_after_out_of_memory_is_retried_with_the_same_size(fresh):

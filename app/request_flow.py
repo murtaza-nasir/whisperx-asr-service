@@ -18,6 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 import app.audio_io as audio_io
 from app.admission import AdmissionController, AdmissionRejected, AudioTooLong
 from app.audio_io import AudioJob, AudioDecodeError, UploadTooLarge
+from app.pipeline_run import Result
 
 logger = logging.getLogger(__name__)
 
@@ -86,19 +87,24 @@ def too_large_response(exc: Exception, openai: bool = False, code: str = "file_t
     return JSONResponse(status_code=413, content=content)
 
 
-def diarization_fields(result: dict):
-    """Pop the internal diarization status from a pipeline result.
-    Returns (response_field_or_None, header_value_or_None)."""
-    status = result.pop("_diarization", None)
+def _as_result(value):
+    """Read a Result, or wrap a legacy dictionary through the Result contract."""
+    if hasattr(value, "payload") and hasattr(value, "diarization_status"):
+        return value
+    return Result(payload=value)
+
+
+def diarization_fields(result):
+    """Return the public diarization status as (response_field, header_value)."""
+    status = _as_result(result).diarization_status
     if not status:
         return None, None
     return status, status.get("status")
 
 
-def alignment_field(result: dict):
-    """Pop the internal alignment status from a pipeline result. None when no
-    alignment ran."""
-    return result.pop("_alignment", None)
+def alignment_field(result):
+    """Return the public alignment status, or None when no alignment ran."""
+    return _as_result(result).alignment_status
 
 
 class MaxUploadSizeMiddleware:
