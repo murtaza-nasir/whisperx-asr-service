@@ -1,10 +1,12 @@
 # Changelog
 
-### Unreleased
+### v0.7.3 (2026-12-30)
 
 **Fixes**
 
 - **Speakers in `word_segments`:** in Ray Serve mode with `PIPELINE_STRATEGY=split`, the speaker was missing from the words in `word_segments` unless `RESEGMENT_BY_SPEAKER` was on. It is now included, as in the other modes.
+- **Requests at the same time:** in simple mode with `GPU_CONCURRENCY` above 1, the prompt, hotwords, language or task of one request could be used for another request. These values are now kept separate for each request.
+- **Silero VAD:** in simple mode with `VAD_METHOD=silero` and `GPU_CONCURRENCY` above 1, the service could crash when two files were transcribed at the same time. This is now fixed.
 
 ### v0.7.2 (2026-12-27)
 
