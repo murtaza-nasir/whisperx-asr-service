@@ -1035,6 +1035,20 @@ def _timed(stage: str, audio: np.ndarray):
                     f"for {len(audio) / 16000:.0f}s of audio")
 
 
+def request_pipeline(shared_model, initial_prompt: Optional[str], hotwords: Optional[str]):
+    """A shallow copy of a loaded Whisper pipeline for one request.
+
+    The loaded pipeline is shared by the requests that run at the same time
+    (GPU_CONCURRENCY above 1). The prompt, the hotwords and the tokenizer, with
+    the language and task, are attributes of the pipeline and are set during a
+    run, so each request has its own copy. The model weights are not copied."""
+    pipeline = copy.copy(shared_model)
+    pipeline.options = copy.copy(shared_model.options)
+    pipeline.options.initial_prompt = initial_prompt
+    pipeline.options.hotwords = hotwords
+    return pipeline
+
+
 def _transcribe_in_batches(whisper_model, audio, options: Dict[str, Any]) -> dict:
     """Transcribe, with smaller batches when the GPU runs out of memory."""
     size = options["batch_size"]
@@ -1111,23 +1125,11 @@ def transcribe(
     }
 
     cancellation.check()
-    with use_whisper_model(model_name) as whisper_model:
-        # Set per-request options on the model's transcription options.
-        # The model is cached/shared, so we must reset after transcription.
-        if hotwords is not None:
-            whisper_model.options.hotwords = hotwords
-        if initial_prompt is not None:
-            whisper_model.options.initial_prompt = initial_prompt
-
+    with use_whisper_model(model_name) as shared_model:
+        whisper_model = request_pipeline(shared_model, initial_prompt, hotwords)
         logger.info("Starting transcription...")
-        try:
-            with _timed("transcription", audio):
-                result = _transcribe_in_batches(whisper_model, audio, transcribe_options)
-        finally:
-            if hotwords is not None:
-                whisper_model.options.hotwords = None
-            if initial_prompt is not None:
-                whisper_model.options.initial_prompt = None
+        with _timed("transcription", audio):
+            result = _transcribe_in_batches(whisper_model, audio, transcribe_options)
 
     detected_language = result.get("language", language or "en")
     logger.info(f"Transcription complete. Detected language: {detected_language}")
