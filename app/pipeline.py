@@ -616,6 +616,22 @@ def _take_cached(model_name: str, acquire: bool):
     return model
 
 
+def _use_silero_one_at_a_time(whisper_model) -> None:
+    """The Silero VAD model has a state that is changed during a run. With two
+    runs at the same time, the process crashed (GPU_CONCURRENCY above 1)."""
+    vad = getattr(whisper_model, "vad_model", None)
+    get_speech_timestamps = getattr(vad, "get_speech_timestamps", None)
+    if get_speech_timestamps is None:  # pyannote
+        return
+    lock = threading.Lock()
+
+    def locked(*args, **kwargs):
+        with lock:
+            return get_speech_timestamps(*args, **kwargs)
+
+    vad.get_speech_timestamps = locked
+
+
 def load_whisper_model(model_name: str, _acquire: bool = False):
     """Load WhisperX model with caching (thread-safe).
 
@@ -642,6 +658,7 @@ def load_whisper_model(model_name: str, _acquire: bool = False):
                     download_root=CACHE_DIR,
                     **vad_kwargs,
                 )
+                _use_silero_one_at_a_time(loaded)
                 logger.info(f"Model {model_name} loaded successfully")
                 # Pre-register the eviction counter time series for this model
                 # so the row appears in /metrics with value 0 from the moment

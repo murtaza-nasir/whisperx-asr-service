@@ -105,3 +105,32 @@ def test_overlapping_transcriptions_keep_their_language_and_options(monkeypatch)
         t.join()
     assert texts == [repr(((r["language"], r["task"]), (r["initial_prompt"], r["hotwords"])))
                      for r in requests]
+
+
+def test_the_silero_model_is_used_by_one_request_at_a_time():
+    running, most = [], []
+
+    class Silero:
+        def get_speech_timestamps(self, audio, threshold):
+            running.append(audio)
+            most.append(len(running))
+            time.sleep(0.02)
+            running.remove(audio)
+            return [audio, threshold]
+
+    shared = _Pipeline()
+    shared.vad_model = Silero()
+    pipeline._use_silero_one_at_a_time(shared)
+    results = {}
+
+    def run(i):
+        vad = request_pipeline(shared, None, None).vad_model
+        results[i] = vad.get_speech_timestamps(i, threshold=0.5)
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert max(most) == 1
+    assert results == {i: [i, 0.5] for i in range(4)}
