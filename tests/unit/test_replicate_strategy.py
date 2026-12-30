@@ -274,6 +274,21 @@ def test_result_survives_serialization_with_backend_facts_and_public_fields():
     assert restored._segments_from_provider_words is True
 
 
+def test_words_labeled_after_serialization_are_labeled_in_word_segments_too():
+    """In Split mode, the Result is passed from the alignment to the
+    diarization through Ray, and only the words of the segments are labeled there."""
+    from app.speakers import SpeakerTurns, assign_speakers
+
+    word = {"word": "hallo", "start": 0.0, "end": 1.0}
+    segment = {"start": 0.0, "end": 1.0, "text": "hallo", "words": [word]}
+    result = Result(payload={"segments": [segment], "word_segments": [word]})
+
+    received = pickle.loads(pickle.dumps(result))
+    assign_speakers(SpeakerTurns([(0.0, 1.0, "SPEAKER_00")]), received.payload)
+
+    assert received.payload["word_segments"][0]["speaker"] == "SPEAKER_00"
+
+
 @pytest.mark.parametrize("params,expected_stage,expected_task", [
     ({"task": "transcribe"}, "pipeline", "transcribe"),
     ({"task": "diarize"}, "diarize", "diarize"),

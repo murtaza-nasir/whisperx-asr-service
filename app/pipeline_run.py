@@ -133,11 +133,13 @@ async def run_pipeline(
     )
 
 
-def _sanitize_float_values(value: Any) -> Any:
+def sanitize_float_values(value: Any) -> Any:
+    """Make a value ready for JSON: arrays become lists, and NaN and infinity
+    become None."""
     if isinstance(value, dict):
-        return {key: _sanitize_float_values(item) for key, item in value.items()}
+        return {key: sanitize_float_values(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_sanitize_float_values(item) for item in value]
+        return [sanitize_float_values(item) for item in value]
     if isinstance(value, bool):
         return value
     if isinstance(value, float):
@@ -150,7 +152,7 @@ def _sanitize_float_values(value: Any) -> Any:
             return None
         return number
     if hasattr(value, "tolist") and callable(value.tolist):
-        return _sanitize_float_values(value.tolist())
+        return sanitize_float_values(value.tolist())
     return value
 
 
@@ -167,7 +169,7 @@ def encode_result(result: Result) -> Dict[str, Any]:
         stored_result["_diarization"] = result.diarization_status
     return {
         "result": stored_result,
-        "speaker_embeddings": _sanitize_float_values(result.speaker_embeddings),
+        "speaker_embeddings": sanitize_float_values(result.speaker_embeddings),
     }
 
 
@@ -195,4 +197,5 @@ __all__ = [
     "decode_result",
     "encode_result",
     "run_pipeline",
+    "sanitize_float_values",
 ]

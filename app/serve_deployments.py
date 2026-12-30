@@ -271,7 +271,7 @@ def _run_planned_path(audio, request: PipelineRequest) -> Result:
 class FullPipelineDeployment(_StageWorker):
     """Runs the complete 3-stage pipeline on a single GPU.
 
-    No @serve.batch here -- _run_pipeline processes one audio file at a time
+    No @serve.batch here -- the planner processes one audio file at a time
     through 3 sequential GPU stages.  Batching would just serialize multiple
     files inside one call, inflating tail latency (request #4 waits for #1-3).
     Instead we let Ray Serve route each request to whichever replica is free.

@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+**Fixes**
+
+- **Speakers in `word_segments`:** in Ray Serve mode with `PIPELINE_STRATEGY=split`, the speaker was missing from the words in `word_segments` unless `RESEGMENT_BY_SPEAKER` was on. It is now included, as in the other modes.
+
 ### v0.7.2 (2026-12-27)
 
 **New**

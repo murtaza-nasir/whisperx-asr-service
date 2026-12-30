@@ -10,7 +10,6 @@ import os
 import gc
 import copy
 import json
-import math
 import time
 import logging
 import threading
@@ -32,7 +31,7 @@ from app import cancellation, fast_alignment
 from app.shared_embeddings import share_embedding_passes
 from app.jobs import DIARIZE_TASK
 from app.speakers import SpeakerTurns, assign_speakers
-from app.pipeline_run import Result
+from app.pipeline_run import Result, sanitize_float_values  # noqa: F401 (also used by the endpoints)
 
 logger = logging.getLogger(__name__)
 
@@ -1443,26 +1442,6 @@ def _diarize_once(audio, result, diarize_params, return_speaker_embeddings, shri
 # ---------------------------------------------------------------------------
 # Output formatting helpers
 # ---------------------------------------------------------------------------
-def sanitize_float_values(obj):
-    """Recursively sanitize float values for JSON compliance (NaN/Inf -> None)."""
-    if isinstance(obj, dict):
-        return {key: sanitize_float_values(value) for key, value in obj.items()}
-    elif isinstance(obj, (list, tuple)):
-        return [sanitize_float_values(item) for item in obj]
-    elif isinstance(obj, np.ndarray):
-        return sanitize_float_values(obj.tolist())
-    elif isinstance(obj, float):
-        if math.isnan(obj) or math.isinf(obj):
-            return None
-        return obj
-    elif isinstance(obj, (np.floating, np.integer)):
-        value = float(obj)
-        if math.isnan(value) or math.isinf(value):
-            return None
-        return value
-    return obj
-
-
 def format_timestamp(seconds: float) -> str:
     """Convert seconds to SRT timestamp format."""
     hours = int(seconds // 3600)

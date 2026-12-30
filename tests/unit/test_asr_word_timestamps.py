@@ -93,3 +93,18 @@ def test_asr_openapi_word_timestamps_is_nullable_without_default(client_for):
     assert "default" not in param
     schema = param["schema"]
     assert "default" not in schema
+    assert {"type": "boolean"} in schema.get("anyOf", [])
+    assert {"type": "null"} in schema.get("anyOf", [])
+
+
+@pytest.mark.parametrize("value,output_format,expected", [
+    (None, "text", False),
+    (None, "json", True),
+    (None, "srt", True),
+    (True, "text", True),
+    (False, "json", False),
+])
+def test_resolve_word_timestamps(value, output_format, expected):
+    from app.response_format import resolve_word_timestamps
+
+    assert resolve_word_timestamps(value, output_format) is expected

@@ -398,9 +398,8 @@ def resegment_by_speaker(result: Result) -> Result:
     because they were built from silence gaps alone.
 
     Words are collected from the segments, NOT from result.payload["word_segments"]:
-    assign_word_speakers labels the segment word dicts in place, and in Ray
-    Serve's split pipeline the result crosses process boundaries, so
-    word_segments is a separate unlabeled copy rather than the same objects.
+    only the words of the segments are labeled, and word_segments may hold
+    copies of them instead of the same objects.
     """
     words = [
         w for seg in result.payload.get("segments", []) for w in seg.get("words", [])
