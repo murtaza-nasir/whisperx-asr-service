@@ -23,14 +23,13 @@ import asyncio
 import functools
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional, List, Tuple, Union
+from typing import Optional, List, Union
 
 import torch
 import numpy as np
 from ray import serve
 
 from app.pipeline import (
-    run_pipeline as _run_pipeline,
     transcribe as _transcribe,
     align as _align,
     diarize as _diarize,
@@ -45,6 +44,8 @@ from app.pipeline import (
 )
 from app import cancellation
 from app.audio_io import as_audio_array
+from app.local_stages import LocalStageExecutor
+from app.pipeline_run import PipelineRequest, Result, run_pipeline
 
 AudioInput = Union[str, np.ndarray]
 
@@ -224,28 +225,31 @@ def _raise_if_error(value):
 
 
 def _transcribe_path(audio, model_name, language, task, prompt, hotwords,
-                     need_word_timestamps=False):
+                     need_word_timestamps=False) -> Result:
     with cancellation.watching(audio):
         return _transcribe(as_audio_array(audio), model_name=model_name, language=language,
                            task=task, initial_prompt=prompt, hotwords=hotwords,
                            need_word_timestamps=need_word_timestamps)
 
 
-def _align_path(audio, result):
+def _align_path(audio, result: Result) -> Result:
     with cancellation.watching(audio):
         return _align(as_audio_array(audio), result)
 
 
-def _diarize_path(audio, result, num_spk, min_spk, max_spk, ret_emb):
+def _diarize_path(audio, result: Result, num_spk, min_spk, max_spk,
+                  ret_emb) -> Result:
     with cancellation.watching(audio):
         return _diarize(as_audio_array(audio), result, num_speakers=num_spk,
                         min_speakers=min_spk, max_speakers=max_spk,
                         return_speaker_embeddings=ret_emb)
 
 
-def _run_pipeline_path(audio, **kwargs):
+def _run_planned_path(audio, request: PipelineRequest) -> Result:
     with cancellation.watching(audio):
-        return _run_pipeline(as_audio_array(audio), **kwargs)
+        return asyncio.run(run_pipeline(
+            as_audio_array(audio), request, LocalStageExecutor()
+        ))
 
 
 # ======================================================================
@@ -299,36 +303,8 @@ class FullPipelineDeployment(_StageWorker):
         if not self._ready:
             raise RuntimeError("Replica still initialising")
 
-    async def run(
-        self,
-        audio: AudioInput,
-        model_name: Optional[str] = None,
-        language: Optional[str] = None,
-        task: str = "transcribe",
-        initial_prompt: Optional[str] = None,
-        hotwords: Optional[str] = None,
-        word_timestamps: bool = True,
-        should_diarize: bool = True,
-        num_speakers: Optional[int] = None,
-        min_speakers: Optional[int] = None,
-        max_speakers: Optional[int] = None,
-        return_speaker_embeddings: bool = False,
-    ) -> Tuple[dict, Optional[dict]]:
-        return await self._run_blocking(
-            _run_pipeline_path,
-            audio,
-            model_name=model_name,
-            language=language,
-            task=task,
-            initial_prompt=initial_prompt,
-            hotwords=hotwords,
-            word_timestamps=word_timestamps,
-            should_diarize=should_diarize,
-            num_speakers=num_speakers,
-            min_speakers=min_speakers,
-            max_speakers=max_speakers,
-            return_speaker_embeddings=return_speaker_embeddings,
-        )
+    async def run(self, audio: AudioInput, request: PipelineRequest) -> Result:
+        return await self._run_blocking(_run_planned_path, audio, request)
 
 
 # ======================================================================
@@ -374,7 +350,7 @@ class WhisperDeployment(_StageWorker):
         initial_prompts: List[Optional[str]],
         hotwords_list: List[Optional[str]],
         need_word_timestamps_list: List[bool],
-    ) -> List[dict]:
+    ) -> List[Result]:
         return await self._run_items(_transcribe_path, zip(
             audios, model_names, languages, tasks, initial_prompts, hotwords_list,
             need_word_timestamps_list,
@@ -389,7 +365,7 @@ class WhisperDeployment(_StageWorker):
         initial_prompt: Optional[str] = None,
         hotwords: Optional[str] = None,
         need_word_timestamps: bool = False,
-    ) -> dict:
+    ) -> Result:
         return _raise_if_error(await self.transcribe_batch(
             audio, model_name, language, task, initial_prompt, hotwords,
             need_word_timestamps,
@@ -416,11 +392,11 @@ class AlignDeployment(_StageWorker):
     async def align_batch(
         self,
         audios: List[AudioInput],
-        results: List[dict],
-    ) -> List[dict]:
+        results: List[Result],
+    ) -> List[Result]:
         return await self._run_items(_align_path, zip(audios, results))
 
-    async def align(self, audio: AudioInput, result: dict) -> dict:
+    async def align(self, audio: AudioInput, result: Result) -> Result:
         return _raise_if_error(await self.align_batch(audio, result))
 
 
@@ -458,12 +434,12 @@ class DiarizeDeployment(_StageWorker):
     async def diarize_batch(
         self,
         audios: List[AudioInput],
-        results: List[dict],
+        results: List[Result],
         num_speakers_list: List[Optional[int]],
         min_speakers_list: List[Optional[int]],
         max_speakers_list: List[Optional[int]],
         return_embeddings_list: List[bool],
-    ) -> List[Tuple[dict, Optional[dict]]]:
+    ) -> List[Result]:
         return await self._run_items(_diarize_path, zip(
             audios, results, num_speakers_list, min_speakers_list,
             max_speakers_list, return_embeddings_list,
@@ -472,12 +448,12 @@ class DiarizeDeployment(_StageWorker):
     async def diarize(
         self,
         audio: AudioInput,
-        result: dict,
+        result: Result,
         num_speakers: Optional[int] = None,
         min_speakers: Optional[int] = None,
         max_speakers: Optional[int] = None,
         return_speaker_embeddings: bool = False,
-    ) -> Tuple[dict, Optional[dict]]:
+    ) -> Result:
         return _raise_if_error(await self.diarize_batch(
             audio, result, num_speakers, min_speakers,
             max_speakers, return_speaker_embeddings,

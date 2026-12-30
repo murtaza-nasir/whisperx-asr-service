@@ -1,6 +1,6 @@
 """The /asr and OpenAI endpoints resolve models the same way.
 
-Audio decoding and the pipeline are faked, so no model is loaded.
+Audio decoding and the local Pipeline stages are faked, so no model is loaded.
 """
 
 import io
@@ -28,35 +28,42 @@ def client_for(monkeypatch):
         import app.openai_compat as oc
         import app.main as main
         import app.audio_io as audio_io
+        import app.pipeline as pipeline
+        from app.pipeline_run import Result
 
         async def fake_decode(src, dst):
             np.zeros(16000, dtype=np.int16).tofile(dst)
             return 1.0
 
         monkeypatch.setattr(audio_io, "decode_to_pcm", fake_decode)
-        seen = {"pipeline_calls": 0}
+        seen = {
+            "pipeline_calls": 0,
+            "calls": [],
+            "diarize_calls": 0,
+        }
+        word = {"word": "hi", "start": 0.0, "end": 1.0}
 
-        def fake_pipeline(audio, model_name=None, **kwargs):
-            seen["asr"] = model_name
+        def fake_transcribe(audio, **kwargs):
             seen["pipeline_calls"] += 1
+            seen["calls"].append(kwargs)
+            seen["need_word_timestamps"] = kwargs["need_word_timestamps"]
+            return Result(payload={
+                "language": "en",
+                "segments": [{"text": "hi", "start": 0.0, "end": 1.0,
+                              "words": [dict(word)]}],
+                "word_segments": [dict(word)],
+            })
 
+        def fake_align(audio, result):
+            return result
 
-            seen["asr_kwargs"] = kwargs
-            return {"language": "en", "segments": [], "word_segments": []}, None
+        def fake_diarize(audio, result, **kwargs):
+            seen["diarize_calls"] += 1
+            return result
 
-        def fake_transcribe_and_align(audio, model, *args, **kwargs):
-            seen["openai"] = model
-            # _run_transcribe_and_align(audio, model, language, task,
-            # need_word_timestamps): audio arrives as a keyword.
-            positional = dict(zip(("language", "task", "need_word_timestamps"), args))
-            seen["need_word_timestamps"] = positional.get("need_word_timestamps")
-            word = {"word": "hi", "start": 0.0, "end": 1.0}
-            return {"language": "en", "segments": [{"text": "hi", "start": 0.0, "end": 1.0,
-                                                    "words": [word]}],
-                    "word_segments": [word]}
-
-        monkeypatch.setattr(main, "run_pipeline", fake_pipeline)
-        monkeypatch.setattr(oc, "_run_transcribe_and_align", fake_transcribe_and_align)
+        monkeypatch.setattr(pipeline, "transcribe", fake_transcribe)
+        monkeypatch.setattr(pipeline, "align", fake_align)
+        monkeypatch.setattr(pipeline, "diarize", fake_diarize)
         return TestClient(main.app), seen   # no `with`: the startup preload does not run
     yield _make
     _drop_app_modules()
@@ -70,16 +77,16 @@ def test_asr_without_a_model_uses_the_default_even_with_an_empty_preload(client_
     client, seen = client_for(PRELOAD_MODEL="")
     r = client.post("/asr", files=_audio())
     assert r.status_code == 200, r.text
-    assert seen["asr"] == "large-v3"
+    assert seen["calls"][-1]["model_name"] == "large-v3"
 
     r = client.post("/asr?model=", files=_audio())
-    assert r.status_code == 200 and seen["asr"] == "large-v3"
+    assert r.status_code == 200 and seen["calls"][-1]["model_name"] == "large-v3"
 
 
 def test_asr_resolves_aliases_and_rejects_unknown_models(client_for):
     client, seen = client_for(PRELOAD_MODEL="large-v3")
     assert client.post("/asr?model=whisper-medium", files=_audio()).status_code == 200
-    assert seen["asr"] == "medium"
+    assert seen["calls"][-1]["model_name"] == "medium"
     r = client.post("/asr?model=large-v4", files=_audio())
     assert r.status_code == 400
     assert "Unknown model" in r.json()["detail"]
@@ -130,7 +137,7 @@ def test_legacy_output_alias_still_wins_over_output_format(client_for):
     r = client.post("/asr?output_format=srt&output=text", files=_audio())
 
     assert r.status_code == 200, r.text
-    assert r.json() == {"text": ""}
+    assert r.json() == {"text": "hi"}
     assert seen["pipeline_calls"] == 1
 
 
@@ -145,7 +152,7 @@ def test_openai_endpoint_accepts_every_listed_model(client_for, model, expected)
     r = client.post("/v1/audio/transcriptions", data={"model": model},
                     files={"file": ("a.wav", io.BytesIO(b"RIFF0000WAVE"), "audio/wav")})
     assert r.status_code == 200, r.text
-    assert seen["openai"] == expected
+    assert seen["calls"][-1]["model_name"] == expected
 
 
 @pytest.mark.parametrize("path", ["/v1/audio/transcriptions", "/v1/audio/translations"])
@@ -187,7 +194,7 @@ def test_openai_empty_or_missing_model_uses_the_server_default(client_for, path,
     r = client.post(path, data=data, files=_file())
     assert r.status_code == 200, r.text
     assert r.json() == {"text": "hi"}
-    assert seen["openai"] == "large-v3"
+    assert seen["calls"][-1]["model_name"] == "large-v3"
 
 
 # RequestValidationError is raised before the handler runs, so these failed
@@ -257,7 +264,7 @@ def test_openai_rejects_invalid_timestamp_granularities(
     else:
         assert "word" in error["message"] and "segment" in error["message"]
         assert "verbose_json" not in error["message"]
-    assert "openai" not in seen      # rejected before the pipeline ran
+    assert seen["pipeline_calls"] == 0  # rejected before the pipeline ran
 
 
 @pytest.mark.parametrize("path", OPENAI_PATHS)
@@ -268,7 +275,7 @@ def test_openai_ignores_timestamp_granularities_without_brackets(client_for, pat
                     files={"file": ("a.wav", io.BytesIO(b"RIFF0000WAVE"), "audio/wav"),
                            "timestamp_granularities": (None, "word")})
     assert r.status_code == 200, r.text
-    assert "openai" in seen
+    assert seen["pipeline_calls"] == 1
 
 
 @pytest.mark.parametrize("values,words,segments,need_words", [
@@ -290,6 +297,15 @@ def test_openai_timestamp_granularity_shapes(client_for, values, words, segments
     assert len(body.get("words", [])) == words
     assert len(body["segments"]) == segments
     assert seen["need_word_timestamps"] is need_words
+    assert seen["diarize_calls"] == 0
+
+
+@pytest.mark.parametrize("path", OPENAI_PATHS)
+def test_openai_endpoints_never_diarize(client_for, path):
+    client, seen = client_for(PRELOAD_MODEL="")
+    r = client.post(path, data={"model": "whisper-1"}, files=_file())
+    assert r.status_code == 200, r.text
+    assert seen["diarize_calls"] == 0
 
 
 @pytest.mark.parametrize("query,fragment", [
@@ -303,7 +319,7 @@ def test_asr_rejects_invalid_task_and_language(client_for, query, fragment):
     r = client.post("/asr" + query, files=_audio())
     assert r.status_code == 400, r.text
     assert fragment in r.json()["detail"]
-    assert "asr_kwargs" not in seen
+    assert seen["calls"] == []
 
 
 @pytest.mark.parametrize("query,task,language", [
@@ -318,8 +334,8 @@ def test_asr_passes_valid_task_and_language_to_pipeline(client_for, query, task,
     client, seen = client_for(PRELOAD_MODEL="medium")
     r = client.post("/asr" + query, files=_audio())
     assert r.status_code == 200, r.text
-    assert seen["asr_kwargs"]["task"] == task
-    assert seen["asr_kwargs"]["language"] in language
+    assert seen["calls"][-1]["task"] == task
+    assert seen["calls"][-1]["language"] in language
 
 
 def test_transcriptions_rejects_invalid_language_with_openai_error(client_for):
@@ -339,6 +355,6 @@ def test_other_backends_get_the_language_as_sent(client_for, backend, language):
     client, seen = client_for(PRELOAD_MODEL="", ASR_BACKEND=backend)
     r = client.post(f"/asr?language={language}", files=_audio())
     assert r.status_code == 200, r.text
-    assert seen["asr_kwargs"]["language"] == language
+    assert seen["calls"][-1]["language"] == language
     r = client.post(f"/asr?task=translate&language={language}", files=_audio())
     assert r.status_code == 400, r.text

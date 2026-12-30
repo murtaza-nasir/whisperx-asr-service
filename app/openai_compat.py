@@ -5,6 +5,7 @@ POST /v1/audio/translations
 GET /v1/models
 """
 
+import asyncio
 import os
 import logging
 import time
@@ -40,10 +41,10 @@ from app.pipeline import (
     resolve_model_name,
     validate_task,
     validate_language,
-    transcribe as pipeline_transcribe,
-    align as pipeline_align,
     _whisper_models as loaded_models,
 )
+from app.local_stages import LocalStageExecutor
+from app.pipeline_run import PipelineRequest, Result, run_pipeline
 from app.queue import QueueFull, run_in_queue
 from app import metrics as prom_metrics
 from app.admission import get_controller, AdmissionRejected, AudioTooLong
@@ -152,7 +153,7 @@ def resolve_timestamp_granularities(
 
 
 def format_verbose_json_response(
-    result: dict,
+    result: Result,
     task: str,
     language: str,
     duration: float,
@@ -160,15 +161,16 @@ def format_verbose_json_response(
     include_segments: bool
 ) -> TranscriptionVerboseJsonResponse:
     """Format WhisperX result as OpenAI verbose_json response"""
+    payload = result.payload
 
     full_text = " ".join([
         seg.get("text", "").strip()
-        for seg in result.get("segments", [])
+        for seg in payload.get("segments", [])
     ]).strip()
 
     segments = []
     if include_segments:
-        for idx, seg in enumerate(result.get("segments", [])):
+        for idx, seg in enumerate(payload.get("segments", [])):
             segments.append(TranscriptionSegment(
                 id=idx,
                 seek=int(seg.get("start", 0) * 100),
@@ -185,9 +187,9 @@ def format_verbose_json_response(
     words = None
     if include_words:
         words = []
-        word_segments = result.get("word_segments", [])
+        word_segments = payload.get("word_segments", [])
         if not word_segments:
-            for seg in result.get("segments", []):
+            for seg in payload.get("segments", []):
                 word_segments.extend(seg.get("words", []))
 
         for word_data in word_segments:
@@ -208,10 +210,10 @@ def format_verbose_json_response(
     )
 
 
-def format_srt_response(result: dict) -> str:
+def format_srt_response(result: Result) -> str:
     """Format WhisperX result as SRT subtitle format"""
     srt_content = []
-    for i, segment in enumerate(result.get("segments", []), 1):
+    for i, segment in enumerate(result.payload.get("segments", []), 1):
         start_time = format_timestamp(segment.get("start", 0))
         end_time = format_timestamp(segment.get("end", 0))
         text = segment.get("text", "").strip()
@@ -219,10 +221,10 @@ def format_srt_response(result: dict) -> str:
     return "\n".join(srt_content)
 
 
-def format_vtt_response(result: dict) -> str:
+def format_vtt_response(result: Result) -> str:
     """Format WhisperX result as WebVTT subtitle format"""
     vtt_content = ["WEBVTT\n"]
-    for segment in result.get("segments", []):
+    for segment in result.payload.get("segments", []):
         start_time = format_timestamp(segment.get("start", 0)).replace(',', '.')
         end_time = format_timestamp(segment.get("end", 0)).replace(',', '.')
         text = segment.get("text", "").strip()
@@ -230,29 +232,11 @@ def format_vtt_response(result: dict) -> str:
     return "\n".join(vtt_content)
 
 
-def _run_transcribe_and_align(
-    audio,
-    whisperx_model: str,
-    language: Optional[str],
-    task: str,
-    need_word_timestamps: bool,
-    hotwords: Optional[str] = None,
-):
-    """Blocking helper that runs transcription + optional alignment on GPU.
-    `audio` is a decoded job file path or an array."""
-    if isinstance(audio, str):
-        audio = load_pcm(audio)
-    result = pipeline_transcribe(
-        audio,
-        model_name=whisperx_model,
-        language=language,
-        task=task,
-        hotwords=hotwords,
-        need_word_timestamps=need_word_timestamps,
+def _run_planned_on_file(pcm_path, request: PipelineRequest) -> Result:
+    """Worker-thread entry: load the decoded file and run the Pipeline planner."""
+    return asyncio.run(
+        run_pipeline(load_pcm(pcm_path), request, LocalStageExecutor())
     )
-    if need_word_timestamps and not result.get("_provider_words"):
-        result = pipeline_align(audio, result)
-    return result
 
 
 async def process_audio(
@@ -309,30 +293,35 @@ async def process_audio(
                 f"{duration:.0f}s), model: {whisperx_model}, task: {task}"
             )
             # Run through the async queue
-            result = await run_in_queue(
-                _run_transcribe_and_align,
-                job.pcm_path,
-                whisperx_model,
-                language,
-                task,
-                need_word_timestamps,
+            pipeline_request = PipelineRequest(
+                model=whisperx_model,
+                language=language,
+                task=task,
                 hotwords=hotwords or prompt,
+                word_timestamps=need_word_timestamps,
+                should_diarize=False,
+            )
+            result = await run_in_queue(
+                _run_planned_on_file,
+                job.pcm_path,
+                pipeline_request,
             )
 
-        detected_language = result.get("language", language or "en")
+        payload = result.payload
+        detected_language = payload.get("language", language or "en")
 
         # Format response based on requested format
         if response_format == ResponseFormat.JSON:
             full_text = " ".join([
                 seg.get("text", "").strip()
-                for seg in result.get("segments", [])
+                for seg in payload.get("segments", [])
             ]).strip()
             return JSONResponse(content={"text": full_text})
 
         elif response_format == ResponseFormat.TEXT:
             full_text = " ".join([
                 seg.get("text", "").strip()
-                for seg in result.get("segments", [])
+                for seg in payload.get("segments", [])
             ]).strip()
             return PlainTextResponse(content=full_text)
 

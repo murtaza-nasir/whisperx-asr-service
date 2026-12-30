@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from app import cancellation
+from app.pipeline_run import Result
 from app.speakers import SpeakerTurns, assign_speakers
 from test_model_selection import fresh  # noqa: F401  (fixture)
 
@@ -51,16 +52,17 @@ def run(p, monkeypatch, model, **kwargs):
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: types.SimpleNamespace(model=model))
     monkeypatch.setattr(p.torch, "from_numpy", lambda array: array, raising=False)  # not in the CI stub
     words = [{"word": "a", "start": 4.1, "end": 4.9}, {"word": "b", "start": 5.1, "end": 5.9}, {"word": "c"}]
-    return p.diarize(AUDIO, {"language": "en", "segments": [
-        {"text": "a b c", "start": 0.0, "end": 9.0, "words": words}]}, **kwargs)
+    return p.diarize(AUDIO, Result(payload={"language": "en", "segments": [
+        {"text": "a b c", "start": 0.0, "end": 9.0, "words": words}]}), **kwargs)
 
 
 def test_a_word_in_an_overlap_gets_the_speaker_of_the_exclusive_turn(fresh, monkeypatch):
     p, model = fresh(HF_TOKEN="hf_test"), Model()
-    result, embeddings = run(p, monkeypatch, model, num_speakers=2, return_speaker_embeddings=True)
-    words = result["segments"][0]["words"]
+    result = run(p, monkeypatch, model, num_speakers=2, return_speaker_embeddings=True)
+    words = result.payload["segments"][0]["words"]
     assert [w.get("speaker") for w in words] == ["SPEAKER_00", "SPEAKER_01", None]
-    assert embeddings == {"SPEAKER_00": [1.0], "SPEAKER_01": [2.0]}
+    assert result.speaker_embeddings == {"SPEAKER_00": [1.0], "SPEAKER_01": [2.0]}
+    assert result.diarization_status == {"status": "ok"}
     assert model.calls == [{"num_speakers": 2}]
 
 
@@ -70,8 +72,8 @@ def test_a_word_in_an_overlap_gets_the_speaker_of_the_exclusive_turn(fresh, monk
 ])
 def test_out_of_memory_is_retried_with_smaller_batches(fresh, monkeypatch, error):
     p, model = fresh(HF_TOKEN="hf_test"), Model([error, error])
-    result, _ = run(p, monkeypatch, model)
-    assert result["_diarization"] == {"status": "ok"}
+    result = run(p, monkeypatch, model)
+    assert result.diarization_status == {"status": "ok"}
     assert model.sizes == [(32, 32), (8, 8), (2, 2)]
     assert (model.segmentation_batch_size, model.embedding_batch_size) == (32, 32)
 
@@ -141,21 +143,21 @@ def _run_flagged(p, monkeypatch, model, flags):
     monkeypatch.setattr(p.torch, "from_numpy", lambda array: array, raising=False)
     words = [{"word": "a", "start": 4.1, "end": 4.9}, {"word": "b", "start": 5.1, "end": 5.9}, {"word": "c"}]
     segment = {"text": "a b c", "start": 0.0, "end": 9.0, "words": words}
-    # The resegmentation flags live on the result dict, not on segments.
-    return p.diarize(AUDIO, {"language": "en", **flags, "segments": [segment]})
+    # The resegmentation flags live on the Result, not on segments.
+    return p.diarize(AUDIO, Result(payload={"language": "en", "segments": [segment]}, **flags))
 
 
 def test_segments_built_from_provider_words_are_resegmented(fresh, monkeypatch):
     p = fresh(HF_TOKEN="hf_test")
-    result, _ = _run_flagged(p, monkeypatch, Model(), {"_segments_from_provider_words": True})
+    result = _run_flagged(p, monkeypatch, Model(), {"_segments_from_provider_words": True})
     # The single segment spans the 5s speaker change, so rebuilding at
     # speaker turns splits it into one segment per speaker.
-    assert [s.get("speaker") for s in result["segments"]] == ["SPEAKER_00", "SPEAKER_01"]
+    assert [s.get("speaker") for s in result.payload["segments"]] == ["SPEAKER_00", "SPEAKER_01"]
 
 
 def test_provider_returned_segments_are_not_resegmented_by_default(fresh, monkeypatch):
     p = fresh(HF_TOKEN="hf_test")
-    result, _ = _run_flagged(p, monkeypatch, Model(), {"_provider_words": True})
+    result = _run_flagged(p, monkeypatch, Model(), {"_provider_words": True})
     # Provider segments are preserved; only the segment speaker is set.
-    assert len(result["segments"]) == 1
-    assert result["segments"][0]["text"] == "a b c"
+    assert len(result.payload["segments"]) == 1
+    assert result.payload["segments"][0]["text"] == "a b c"

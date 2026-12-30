@@ -8,6 +8,7 @@ import torch
 from transformers import Wav2Vec2FeatureExtractor
 
 from app import pipeline
+from app.pipeline_run import Result
 
 
 class RecordingModel:
@@ -42,9 +43,9 @@ class AlignmentPipelineTests(unittest.TestCase):
         audio = np.array([.0001, -.0002, .0003, -.0004,
                           .3, -.2, .7, -.5], dtype=np.float32)
         original = audio.copy()
-        transcript = {"language": "ru", "segments": [{
+        transcript = Result(payload={"language": "ru", "segments": [{
             "start": 0., "end": .0005, "text": "unchanged"
-        }]}
+        }]})
 
         def align_windows(segments, selected_model, metadata, source, device, **kwargs):
             for window in (source[:4], source[4:]):
@@ -64,15 +65,15 @@ class AlignmentPipelineTests(unittest.TestCase):
             expected = extractor.zero_mean_unit_var_norm([window], None)[0]
             torch.testing.assert_close(model.inputs[index][0], torch.from_numpy(expected))
         np.testing.assert_array_equal(audio, original)
-        self.assertEqual(result["segments"], transcript["segments"])
+        self.assertEqual(result.payload["segments"], transcript.payload["segments"])
         self.assertEqual(load.call_count, 1)
         self.assertEqual(metadata_load.call_count, 1)
 
     def test_metadata_failure_returns_coarse_segments_and_does_not_cache_model(self):
         model = RecordingModel()
-        transcript = {"language": "ru", "segments": [{
+        transcript = Result(payload={"language": "ru", "segments": [{
             "start": 1., "end": 27., "text": "unchanged"
-        }]}
+        }]})
         with patch.object(pipeline.whisperx, "load_align_model", return_value=(
             model, {"type": "huggingface", "language": "ru"}
         )), patch("transformers.AutoFeatureExtractor.from_pretrained",
@@ -81,20 +82,23 @@ class AlignmentPipelineTests(unittest.TestCase):
                 self.assertLogs(pipeline.logger, level="WARNING") as logs:
             result = pipeline.align(np.zeros(32, dtype=np.float32), transcript)
         self.assertIs(result, transcript)
+        self.assertEqual(result.alignment_status["status"], "failed")
         self.assertNotIn("ru", pipeline._align_models)
         self.assertIn("not cached", logs.output[0])
         align.assert_not_called()
 
     def test_qwen_path_does_not_load_wav2vec_metadata(self):
         qwen = types.ModuleType("app.qwen3_backend")
-        qwen.align = unittest.mock.Mock(return_value={"segments": []})
-        for backend_flag in ({"_asr_backend": "qwen3"}, {"_qwen_align": True}):
-            with self.subTest(flag=backend_flag):
+        qwen.align = unittest.mock.Mock(return_value=Result(payload={"segments": []}))
+        for flags in ({"_asr_backend": "qwen3"}, {"_qwen_align": True}):
+            with self.subTest(flags=flags):
+                transcript = Result(payload={}, **flags)
                 with patch.dict("sys.modules", {"app.qwen3_backend": qwen}), \
                         patch.object(pipeline, "load_align_model") as load, \
                         patch.object(pipeline, "clear_gpu_memory"):
-                    result = pipeline.align(np.zeros(32, dtype=np.float32), backend_flag)
+                    result = pipeline.align(np.zeros(32, dtype=np.float32), transcript)
                 self.assertIs(result, qwen.align.return_value)
+                self.assertEqual(result.alignment_status, {"status": "ok"})
                 load.assert_not_called()
 
 

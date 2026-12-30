@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Optional
 
 from app import auth
 import app.audio_io as audio_io
+from app.pipeline_run import Result, decode_result, encode_result
 
 logger = logging.getLogger(__name__)
 
@@ -337,11 +338,11 @@ class Job:
         self.stage_started_at = time.time()
         self.save()
 
-    def finish(self, result: dict) -> None:
+    def finish(self, result: Result) -> None:
         try:
             tmp = self.result_path + ".tmp"
             with open(tmp, "w") as handle:
-                json.dump(result, handle)
+                json.dump(encode_result(result), handle)
             os.replace(tmp, self.result_path)
         except (OSError, TypeError, ValueError) as exc:
             self.fail("internal", f"Could not store the result: {exc}")
@@ -375,9 +376,9 @@ class Job:
         self.finished_at = time.time()
         self.save()
 
-    def load_result(self) -> dict:
+    def load_result(self) -> Result:
         with open(self.result_path) as handle:
-            return json.load(handle)
+            return decode_result(json.load(handle))
 
     def drop_result(self) -> None:
         """Remove a stored result (a cancel after the stages finished)."""

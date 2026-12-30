@@ -72,11 +72,12 @@ from app.request_flow import (
     busy_response,
     unavailable_response,
     too_large_response,
-    alignment_field,
     diarization_fields,
     MaxUploadSizeMiddleware,
     startup_sweep,
 )
+from app.pipeline_run import PipelineRequest, Result, run_pipeline
+from app.ray_stages import RayStageExecutor
 from app.schemas import (
     ResponseFormat,
     TranscriptionWord,
@@ -213,6 +214,16 @@ class ASRIngress:
             }
         # Calls this ingress has sent to each stage and not yet received.
         self._stage_calls = {name: 0 for name in self._stages}
+        self._ray_stages = (
+            RayStageExecutor(
+                whisper_handle=whisper_handle,
+                align_handle=align_handle,
+                diarize_handle=diarize_handle,
+                call=self._call,
+            )
+            if pipeline_handle is None
+            else None
+        )
         self._health_cache = None
         self._stage_models: List[str] = []
         os.makedirs(JOB_DIR, exist_ok=True)
@@ -498,21 +509,18 @@ class ASRIngress:
         if job.status != jobs_mod.DONE:
             return JSONResponse(status_code=409, content=self._jobs.snapshot(job))
         try:
-            payload = job.load_result()
+            result = job.load_result()
         except (OSError, ValueError):
             return not_found_response(job_id)
-        result = payload.get("result") or {}
-        embeddings = payload.get("speaker_embeddings")
-        detected_language = result.get("language", job.params.get("language") or "en")
-        diarization, diarization_header = diarization_fields(result)
-        response = self._format_asr_response(
-            result, detected_language, output_format,
-            bool(job.params.get("return_speaker_embeddings")), embeddings, diarization,
-            alignment_field(result),
+        detected_language = result.payload.get(
+            "language", job.params.get("language") or "en"
         )
-        if diarization_header:
-            response.headers["X-Diarization-Status"] = diarization_header
-        return response
+        _, diarization_header = diarization_fields(result)
+        headers = {"X-Diarization-Status": diarization_header} if diarization_header else None
+        return format_asr_response(
+            result, detected_language, output_format,
+            bool(job.params.get("return_speaker_embeddings")), headers=headers,
+        )
 
     @fastapi_app.delete("/jobs/{job_id}")
     async def cancel_job(self, job_id: str):
@@ -529,10 +537,9 @@ class ASRIngress:
 
     async def _execute_job(self, pcm_path, params: dict, progress):
         """Stage runner for one asynchronous job."""
-        result, embeddings = await self._run_stages(pcm_path, params, progress)
-        return result, embeddings, {}
+        return await self._run_stages(pcm_path, params, progress)
 
-    async def _run_stages(self, audio, params: dict, progress=None):
+    async def _run_stages(self, audio, params: dict, progress=None) -> Result:
         """Run the configured stages over a decoded job file.
 
         Used by /asr and by asynchronous jobs, so both take exactly the same
@@ -555,71 +562,27 @@ class ASRIngress:
             if progress is not None:
                 progress(name)
 
+        request = PipelineRequest(
+            model=model,
+            language=language,
+            task=task,
+            initial_prompt=initial_prompt,
+            hotwords=hotwords,
+            word_timestamps=word_timestamps,
+            should_diarize=should_diarize,
+            num_speakers=num_speakers,
+            min_speakers=min_speakers,
+            max_speakers=max_speakers,
+            return_speaker_embeddings=return_speaker_embeddings,
+        )
         if self._pipeline:
             _stage("diarize" if jobs_mod.speakers_only(params) else "pipeline")
-            result, speaker_embeddings = await self._call(
-                "pipeline", self._pipeline.run,
-                audio, model_name=model, language=language,
-                task=task, initial_prompt=initial_prompt,
-                hotwords=hotwords,
-                word_timestamps=word_timestamps,
-                should_diarize=should_diarize,
-                num_speakers=num_speakers, min_speakers=min_speakers,
-                max_speakers=max_speakers,
-                return_speaker_embeddings=return_speaker_embeddings,
+            return await self._call(
+                "pipeline", self._pipeline.run, audio, request,
             )
-        elif jobs_mod.speakers_only(params):
-            _stage("diarize")
-            result, speaker_embeddings = await self._call(
-                "diarize", self._diarize.diarize,
-                audio, {"task": jobs_mod.DIARIZE_TASK},
-                num_speakers=num_speakers, min_speakers=min_speakers,
-                max_speakers=max_speakers,
-                return_speaker_embeddings=return_speaker_embeddings,
-            )
-        else:
-            _stage("whisper")
-            result = await self._call(
-                "whisper", self._whisper.transcribe,
-                audio, model_name=model, language=language,
-                task=task, initial_prompt=initial_prompt,
-                hotwords=hotwords,
-                need_word_timestamps=word_timestamps or should_diarize,
-            )
-            # qwen3 and text-only external segments are coarse chunks
-            # until aligned, so speaker assignment needs word timestamps
-            # even if the caller did not request them.
-            internally_aligned = (
-                result.get("_asr_backend") == "qwen3"
-                or result.get("_qwen_align")
-                or result.get("_provider_words")
-            )
-            if word_timestamps or (should_diarize and internally_aligned):
-                if result.get("_provider_words") and not result.get("_qwen_align"):
-                    result["_alignment"] = {"status": "ok", "source": "provider"}
-                else:
-                    _stage("align")
-                    result = await self._call("align", self._align.align, audio, result)
-            speaker_embeddings = None
-            if should_diarize:
-                _stage("diarize")
-                result, speaker_embeddings = await self._call(
-                    "diarize", self._diarize.diarize,
-                    audio, result,
-                    num_speakers=num_speakers, min_speakers=min_speakers,
-                    max_speakers=max_speakers,
-                    return_speaker_embeddings=return_speaker_embeddings,
-                )
-            if not word_timestamps and internally_aligned:
-                result.pop("word_segments", None)
-                for seg in result.get("segments", []):
-                    seg.pop("words", None)
-            result.pop("_asr_backend", None)
-            result.pop("_language_name", None)
-            result.pop("_qwen_align", None)
-            result.pop("_provider_words", None)
-            result.pop("_segments_from_provider_words", None)
-        return result, speaker_embeddings
+        return await run_pipeline(
+            audio, request, self._ray_stages, on_stage=_stage,
+        )
 
     # ------------------------------------------------------------------
     # /asr endpoint
@@ -685,7 +648,7 @@ class ASRIngress:
                 )
                 audio = job.pcm_path
 
-                result, speaker_embeddings = await self._run_stages(audio, {
+                result = await self._run_stages(audio, {
                     "model": model,
                     "language": language,
                     "task": task,
@@ -699,17 +662,14 @@ class ASRIngress:
                     "return_speaker_embeddings": return_speaker_embeddings,
                 })
 
-            detected_language = result.get("language", language or "en")
-            diarization, diarization_header = diarization_fields(result)
+            detected_language = result.payload.get("language", language or "en")
+            _, diarization_header = diarization_fields(result)
             metric_status = "ok"
-            response = self._format_asr_response(
+            headers = {"X-Diarization-Status": diarization_header} if diarization_header else None
+            return format_asr_response(
                 result, detected_language, output_format,
-                return_speaker_embeddings, speaker_embeddings, diarization,
-                alignment_field(result),
+                return_speaker_embeddings, headers=headers,
             )
-            if diarization_header:
-                response.headers["X-Diarization-Status"] = diarization_header
-            return response
 
         except HTTPException as e:
             metric_status = f"http_{e.status_code}"
@@ -851,44 +811,44 @@ class ASRIngress:
                     f"{duration:.0f}s), model: {whisperx_model}, task: {task}"
                 )
                 audio = job.pcm_path
+                request = PipelineRequest(
+                    model=whisperx_model,
+                    language=language,
+                    task=task,
+                    hotwords=effective_hotwords,
+                    word_timestamps=need_word_timestamps,
+                    should_diarize=False,
+                )
                 if self._pipeline:
-                    result, _ = await self._call(
-                        "pipeline", self._pipeline.run,
-                        audio, model_name=whisperx_model, language=language, task=task,
-                        hotwords=effective_hotwords,
-                        word_timestamps=need_word_timestamps,
-                        should_diarize=False,
+                    result = await self._call(
+                        "pipeline", self._pipeline.run, audio, request,
                     )
                 else:
-                    result = await self._call(
-                        "whisper", self._whisper.transcribe,
-                        audio, model_name=whisperx_model, language=language, task=task,
-                        hotwords=effective_hotwords,
-                        need_word_timestamps=need_word_timestamps,
+                    result = await run_pipeline(
+                        audio, request, self._ray_stages,
                     )
-                    if need_word_timestamps and not result.get("_provider_words"):
-                        result = await self._call("align", self._align.align, audio, result)
 
-            detected_language = result.get("language", language or "en")
+            payload = result.payload
+            detected_language = payload.get("language", language or "en")
 
             # Format response
             if response_format == ResponseFormat.JSON:
                 full_text = " ".join([
                     seg.get("text", "").strip()
-                    for seg in result.get("segments", [])
+                    for seg in payload.get("segments", [])
                 ]).strip()
                 return JSONResponse(content={"text": full_text})
 
             elif response_format == ResponseFormat.TEXT:
                 full_text = " ".join([
                     seg.get("text", "").strip()
-                    for seg in result.get("segments", [])
+                    for seg in payload.get("segments", [])
                 ]).strip()
                 return PlainTextResponse(content=full_text)
 
             elif response_format == ResponseFormat.SRT:
                 srt_content = []
-                for i, segment in enumerate(result.get("segments", []), 1):
+                for i, segment in enumerate(payload.get("segments", []), 1):
                     start_time = format_timestamp(segment.get("start", 0))
                     end_time = format_timestamp(segment.get("end", 0))
                     text = segment.get("text", "").strip()
@@ -897,7 +857,7 @@ class ASRIngress:
 
             elif response_format == ResponseFormat.VTT:
                 vtt_content = ["WEBVTT\n"]
-                for segment in result.get("segments", []):
+                for segment in payload.get("segments", []):
                     start_time = format_timestamp(segment.get("start", 0)).replace(",", ".")
                     end_time = format_timestamp(segment.get("end", 0)).replace(",", ".")
                     text = segment.get("text", "").strip()
@@ -910,12 +870,12 @@ class ASRIngress:
 
                 full_text = " ".join([
                     seg.get("text", "").strip()
-                    for seg in result.get("segments", [])
+                    for seg in payload.get("segments", [])
                 ]).strip()
 
                 segments = []
                 if include_segments:
-                    for idx, seg in enumerate(result.get("segments", [])):
+                    for idx, seg in enumerate(payload.get("segments", [])):
                         segments.append(TranscriptionSegment(
                             id=idx,
                             seek=int(seg.get("start", 0) * 100),
@@ -927,9 +887,9 @@ class ASRIngress:
                 words = None
                 if include_words:
                     words = []
-                    word_segments = result.get("word_segments", [])
+                    word_segments = payload.get("word_segments", [])
                     if not word_segments:
-                        for seg in result.get("segments", []):
+                        for seg in payload.get("segments", []):
                             word_segments.extend(seg.get("words", []))
                     for wd in word_segments:
                         if "word" in wd and "start" in wd and "end" in wd:
@@ -969,20 +929,6 @@ class ASRIngress:
             logger.error(f"OpenAI-compat error: {e}", exc_info=True)
             return create_openai_error(500, f"Internal server error: {e}",
                                        error_type="server_error")
-
-    # ------------------------------------------------------------------
-    # /asr response formatting
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _format_asr_response(result, detected_language, output_format,
-                             return_speaker_embeddings, speaker_embeddings,
-                             diarization=None, alignment=None):
-        return format_asr_response(
-            result, detected_language, output_format,
-            return_speaker_embeddings, speaker_embeddings, diarization,
-            alignment=alignment,
-        )
-
 
 # ------------------------------------------------------------------
 # Bind deployments into the application graph

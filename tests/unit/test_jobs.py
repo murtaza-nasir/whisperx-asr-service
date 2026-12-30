@@ -11,7 +11,8 @@ import app.audio_io as audio_io
 import app.jobs as jobs_mod
 from app.admission import AdmissionController, AdmissionRejected
 from app.audio_io import AudioDecodeError, UploadTooLarge
-from app.job_runner import classify_error, poll_after
+from app.job_runner import JobManager, classify_error, poll_after
+from app.pipeline_run import Result
 
 
 def run(coro):
@@ -155,10 +156,85 @@ def test_the_state_round_trips(store):
 def test_finishing_stores_the_result(store):
     job = make_job(store)
     job.start()
-    job.finish({"result": {"segments": [{"text": "hello"}]}, "speaker_embeddings": None})
+    job.finish(Result(payload={"segments": [{"text": "hello"}]}))
     assert job.status == jobs_mod.DONE
     assert job.finished_at is not None
-    assert job.load_result()["result"]["segments"][0]["text"] == "hello"
+    stored = json.loads(open(job.result_path).read())
+    assert set(stored) == {"result", "speaker_embeddings"}
+    assert stored["result"]["segments"][0]["text"] == "hello"
+    assert job.load_result().payload["segments"][0]["text"] == "hello"
+
+
+def test_finishing_writes_statuses_in_the_legacy_envelope(store):
+    job = make_job(store)
+    job.start()
+    job.finish(Result(
+        payload={"language": "en", "segments": [{"text": "hello"}]},
+        speaker_embeddings={"SPEAKER_00": [0.5]},
+        diarization_status={"status": "ok"},
+        alignment_status={"status": "ok", "source": "provider"},
+        _asr_backend="external",
+        _provider_words=True,
+    ))
+
+    stored = json.loads(open(job.result_path).read())
+    assert set(stored) == {"result", "speaker_embeddings"}
+    assert stored["result"] == {
+        "language": "en",
+        "segments": [{"text": "hello"}],
+        "_alignment": {"status": "ok", "source": "provider"},
+        "_diarization": {"status": "ok"},
+    }
+    assert "_asr_backend" not in stored["result"]
+    assert "_provider_words" not in stored["result"]
+    assert stored["speaker_embeddings"] == {"SPEAKER_00": [0.5]}
+
+    loaded = job.load_result()
+    assert isinstance(loaded, Result)
+    assert loaded.payload == {"language": "en", "segments": [{"text": "hello"}]}
+    assert loaded.speaker_embeddings == {"SPEAKER_00": [0.5]}
+    assert loaded.diarization_status == {"status": "ok"}
+    assert loaded.alignment_status == {"status": "ok", "source": "provider"}
+
+
+def test_a_legacy_stored_result_is_readable(store):
+    job = store.create(params={"model": "tiny"}, key="legacy")
+    os.makedirs(job.dir, exist_ok=True)
+    with open(job.result_path, "w") as handle:
+        json.dump({
+            "result": {
+                "language": "en",
+                "segments": [{"text": "old", "start": 0.0, "end": 1.0}],
+                "_diarization": {"status": "failed", "error": "bad audio"},
+                "_alignment": {"status": "ok", "source": "provider"},
+            },
+            "speaker_embeddings": {"SPEAKER_00": [0.25]},
+        }, handle)
+
+    loaded = job.load_result()
+
+    assert isinstance(loaded, Result)
+    assert loaded.payload == {
+        "language": "en",
+        "segments": [{"text": "old", "start": 0.0, "end": 1.0}],
+    }
+    assert loaded.diarization_status == {"status": "failed", "error": "bad audio"}
+    assert loaded.alignment_status == {"status": "ok", "source": "provider"}
+    assert loaded.speaker_embeddings == {"SPEAKER_00": [0.25]}
+
+
+def test_a_legacy_stored_result_without_embeddings_is_readable(store):
+    job = store.create(params={"model": "tiny"}, key="legacy-no-embeddings")
+    os.makedirs(job.dir, exist_ok=True)
+    with open(job.result_path, "w") as handle:
+        json.dump({"result": {"language": "en"}}, handle)
+
+    loaded = job.load_result()
+
+    assert loaded.payload == {"language": "en"}
+    assert loaded.speaker_embeddings is None
+    assert loaded.diarization_status is None
+    assert loaded.alignment_status is None
 
 
 def test_failing_records_an_error_object(store):
@@ -179,7 +255,7 @@ def test_a_retryable_error_says_so(store):
 def test_cancelling_drops_the_result(store):
     job = make_job(store)
     job.start()
-    job.finish({"result": {}, "speaker_embeddings": None})
+    job.finish(Result())
     job.mark_cancelled()
     job.drop_result()
     assert job.status == jobs_mod.CANCELLED
@@ -198,7 +274,7 @@ def test_a_duplicate_finds_the_running_job(store):
 def test_a_duplicate_finds_the_finished_job(store):
     job = make_job(store, key="same")
     job.start()
-    job.finish({"result": {}, "speaker_embeddings": None})
+    job.finish(Result())
     assert store.find_duplicate("same") is job
 
 
@@ -217,7 +293,7 @@ def test_a_cancelled_job_is_not_served_as_a_duplicate(store):
 def test_a_finished_job_without_its_file_is_not_a_duplicate(store):
     job = make_job(store, key="same")
     job.start()
-    job.finish({"result": {}, "speaker_embeddings": None})
+    job.finish(Result())
     os.unlink(job.result_path)
     assert store.find_duplicate("same") is None
 
@@ -239,7 +315,7 @@ def test_a_finished_job_leaves_room(monkeypatch, store):
     monkeypatch.setenv("MAX_ASYNC_JOBS", "1")
     first = make_job(store, key="a")
     first.start()
-    first.finish({"result": {}, "speaker_embeddings": None})
+    first.finish(Result())
     make_job(store, key="b")  # no raise
 
 
@@ -263,7 +339,7 @@ def test_a_finished_job_expires_after_the_ttl(monkeypatch, store):
     monkeypatch.setenv("JOB_RESULT_TTL_SECONDS", "60")
     job = make_job(store)
     job.start()
-    job.finish({"result": {}, "speaker_embeddings": None})
+    job.finish(Result())
     assert job.expired(now=time.time() + 30) is False
     assert job.expired(now=time.time() + 120) is True
 
@@ -272,7 +348,7 @@ def test_sweeping_removes_the_directory(monkeypatch, store):
     monkeypatch.setenv("JOB_RESULT_TTL_SECONDS", "60")
     job = make_job(store)
     job.start()
-    job.finish({"result": {}, "speaker_embeddings": None})
+    job.finish(Result())
     assert store.forget_expired(now=time.time() + 120) == 1
     assert not os.path.exists(job.dir)
     with pytest.raises(jobs_mod.JobNotFound):
@@ -301,13 +377,13 @@ def test_a_finished_job_stays_fetchable(tmp_path):
     first = jobs_mod.JobStore(root=str(tmp_path))
     job = make_job(first, key="a")
     job.start()
-    job.finish({"result": {"segments": [{"text": "kept"}]}, "speaker_embeddings": None})
+    job.finish(Result(payload={"segments": [{"text": "kept"}]}))
 
     second = jobs_mod.JobStore(root=str(tmp_path))
     assert second.recover() == {"recovered": 1, "interrupted": 0, "removed": 0}
     found = second.get(job.id)
     assert found.status == jobs_mod.DONE
-    assert found.load_result()["result"]["segments"][0]["text"] == "kept"
+    assert found.load_result().payload["segments"][0]["text"] == "kept"
     assert second.find_duplicate("a") is found
 
 
@@ -350,7 +426,7 @@ def test_a_queued_job_reports_no_stage(store):
 def test_a_finished_job_is_complete_and_not_an_estimate(store):
     job = make_job(store)
     job.start()
-    job.finish({"result": {}, "speaker_embeddings": None})
+    job.finish(Result())
     p = job.progress(40.0)
     assert p["fraction"] == 1.0
     assert p["fraction_estimated"] is False
@@ -400,7 +476,7 @@ def test_the_rate_is_learned_from_finished_jobs(store):
     job = make_job(store, seconds=3600.0)
     job.start()
     job.started_at = time.time() - 60
-    job.finish({"result": {}, "speaker_embeddings": None})
+    job.finish(Result())
     assert store.rate > jobs_mod.INITIAL_REALTIME_FACTOR
 
 
@@ -553,7 +629,7 @@ def test_recovery_removes_expired_jobs(monkeypatch, tmp_path):
     first = jobs_mod.JobStore(root=str(tmp_path))
     job = make_job(first, key="a")
     job.start()
-    job.finish({"result": {"segments": []}, "speaker_embeddings": None})
+    job.finish(Result(payload={"segments": []}))
     job.finished_at -= jobs_mod.result_ttl_seconds() + 1
     job.save()
 
@@ -577,7 +653,7 @@ def test_with_the_job_api_off_job_directories_are_removed(monkeypatch, tmp_path)
     first = jobs_mod.JobStore(root=str(tmp_path))
     job = make_job(first, key="a")
     job.start()
-    job.finish({"result": {"segments": []}, "speaker_embeddings": None})
+    job.finish(Result(payload={"segments": []}))
     other = tmp_path / "a-synchronous-request"
     other.mkdir()
 
@@ -586,3 +662,57 @@ def test_with_the_job_api_off_job_directories_are_removed(monkeypatch, tmp_path)
     assert second.recover() == {"recovered": 0, "interrupted": 0, "removed": 1}
     assert not os.path.exists(job.dir)
     assert other.exists()  # not a job directory: left to the sweeps
+
+# ----------------------------------------------------------------------
+# Job results are stored through the Result codec
+# ----------------------------------------------------------------------
+def _run_job(tmp_path, execute, params=None):
+    async def scenario():
+        manager = JobManager(
+            AdmissionController(max_inflight_audio_seconds=100),
+            execute,
+            jobs_mod.JobStore(str(tmp_path)),
+        )
+        job = manager.store.create(params=params or {"model": "tiny"}, key="codec")
+        os.makedirs(job.dir, exist_ok=True)
+        pcm = os.path.join(job.dir, audio_io.PCM_NAME)
+        with open(pcm, "wb") as handle:
+            handle.write(b"\0" * 128)
+        job.audio_seconds = 1.0
+        job.save()
+        await manager._run(job, pcm)
+        return job
+    return asyncio.run(scenario())
+
+
+def test_the_runner_stores_a_result_through_the_codec(tmp_path):
+    import app.audio_io as audio_io
+
+    async def execute(pcm, params, enter):
+        enter("pipeline")
+        return Result(
+            payload={"language": "en", "segments": [{"text": "hi"}]},
+            speaker_embeddings={"SPEAKER_00": [0.5]},
+            diarization_status={"status": "ok"},
+            alignment_status={"status": "ok", "source": "provider"},
+            _asr_backend="external",
+            _provider_words=True,
+        )
+
+    job = _run_job(tmp_path, execute)
+
+    assert job.status == jobs_mod.DONE
+    assert not os.path.exists(os.path.join(job.dir, audio_io.PCM_NAME))
+    stored = json.loads(open(job.result_path).read())
+    assert set(stored) == {"result", "speaker_embeddings"}
+    assert stored["result"] == {
+        "language": "en",
+        "segments": [{"text": "hi"}],
+        "_alignment": {"status": "ok", "source": "provider"},
+        "_diarization": {"status": "ok"},
+    }
+    loaded = job.load_result()
+    assert loaded.payload == {"language": "en", "segments": [{"text": "hi"}]}
+    assert loaded.speaker_embeddings == {"SPEAKER_00": [0.5]}
+    assert loaded.diarization_status == {"status": "ok"}
+    assert loaded.alignment_status == {"status": "ok", "source": "provider"}

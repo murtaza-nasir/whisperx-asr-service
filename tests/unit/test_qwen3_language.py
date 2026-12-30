@@ -82,5 +82,10 @@ def test_the_word_splitting_package_is_used_when_installed(tables, packages, nam
 def test_an_unsupported_language_is_logged(tables, monkeypatch, caplog):
     monkeypatch.setattr(qwen3_backend, "_load_asr", lambda: (None, None))
     with caplog.at_level(logging.WARNING):
-        qwen3_backend.transcribe(np.zeros(0, dtype=np.float32), language="zz")
+        result = qwen3_backend.transcribe(np.zeros(0, dtype=np.float32), language="zz")
     assert "'zz' is not supported by Qwen3-ASR" in caplog.text
+    assert result._asr_backend == "qwen3"
+    assert result._language_name is None
+    assert result.payload == {"segments": [], "language": "zz"}
+    assert "_asr_backend" not in result.payload
+    assert "_language_name" not in result.payload

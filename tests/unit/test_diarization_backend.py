@@ -6,6 +6,7 @@ and has no speaker embeddings or speaker-count parameters.
 """
 
 import contextlib
+import copy
 import logging
 import sys
 import types
@@ -14,6 +15,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from app.pipeline_run import Result
 from test_model_selection import fresh  # noqa: F401  (fixture)
 
 AUDIO = np.zeros(16000, np.float32)
@@ -22,6 +24,10 @@ RESULT = {"language": "en", "segments": [
      "words": [{"word": "hi", "start": 0.2, "end": 0.5}]},
     {"text": "later", "start": 5.2, "end": 6.0},
 ]}
+
+
+def make_result():
+    return Result(payload=copy.deepcopy(RESULT))
 
 
 class FakeNemotron:
@@ -83,21 +89,21 @@ def test_startup_log_names_the_backend_and_its_capabilities(fresh, monkeypatch, 
 def test_pyannote_without_token_is_unavailable_without_loading(fresh, monkeypatch):
     p = _fresh(fresh, monkeypatch)
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: pytest.fail("loaded"))
-    result, embeddings = p.diarize(AUDIO, dict(RESULT))
-    assert result["_diarization"] == {"status": "unavailable", "error": "HF_TOKEN is not set"}
-    assert embeddings is None
+    result = p.diarize(AUDIO, make_result())
+    assert result.diarization_status == {"status": "unavailable", "error": "HF_TOKEN is not set"}
+    assert result.speaker_embeddings is None
 
 
 def test_nemotron_without_token_runs_diarization(fresh, monkeypatch):
     p = _fresh(fresh, monkeypatch, DIARIZE_BACKEND="nemotron")
     fake = FakeNemotron()
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: fake)
-    result, embeddings = p.diarize(AUDIO, dict(RESULT))
-    assert result["_diarization"] == {"status": "ok"}
-    assert embeddings is None
-    assert result["segments"][0]["speaker"] == "SPEAKER_00"
-    assert result["segments"][0]["words"][0]["speaker"] == "SPEAKER_00"
-    assert result["segments"][1]["speaker"] == "SPEAKER_01"
+    result = p.diarize(AUDIO, make_result())
+    assert result.diarization_status == {"status": "ok"}
+    assert result.speaker_embeddings is None
+    assert result.payload["segments"][0]["speaker"] == "SPEAKER_00"
+    assert result.payload["segments"][0]["words"][0]["speaker"] == "SPEAKER_00"
+    assert result.payload["segments"][1]["speaker"] == "SPEAKER_01"
     assert len(fake.calls) == 1
 
 
@@ -138,12 +144,12 @@ def test_count_hints_warn_once_then_are_ignored(fresh, monkeypatch, caplog):
     p = _fresh(fresh, monkeypatch, DIARIZE_BACKEND="nemotron")
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: FakeNemotron())
     caplog.set_level(logging.DEBUG, logger="app.pipeline")
-    p.diarize(AUDIO, dict(RESULT), num_speakers=2, min_speakers=1, max_speakers=3)
+    p.diarize(AUDIO, make_result(), num_speakers=2, min_speakers=1, max_speakers=3)
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "Speaker-count parameters are not used" in r.getMessage()]
     assert len(warnings) == 1 and "num_speakers=2" in warnings[0].getMessage()
     caplog.clear()
-    result, _ = p.diarize(AUDIO, dict(RESULT), min_speakers=2, max_speakers=4)
-    assert result["_diarization"] == {"status": "ok"}
+    result = p.diarize(AUDIO, make_result(), min_speakers=2, max_speakers=4)
+    assert result.diarization_status == {"status": "ok"}
     assert not [r for r in caplog.records if r.levelno == logging.WARNING and "Speaker-count parameters" in r.getMessage()]
     assert [r for r in caplog.records if r.levelno == logging.DEBUG and "Speaker-count parameters are not used" in r.getMessage()]
 
@@ -152,13 +158,13 @@ def test_embeddings_request_is_omitted_and_logged_once(fresh, monkeypatch, caplo
     p = _fresh(fresh, monkeypatch, DIARIZE_BACKEND="nemotron")
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: FakeNemotron())
     caplog.set_level(logging.DEBUG, logger="app.pipeline")
-    result, embeddings = p.diarize(AUDIO, dict(RESULT), return_speaker_embeddings=True)
-    assert result["_diarization"] == {"status": "ok"}
-    assert embeddings is None
+    result = p.diarize(AUDIO, make_result(), return_speaker_embeddings=True)
+    assert result.diarization_status == {"status": "ok"}
+    assert result.speaker_embeddings is None
     infos = [r for r in caplog.records if r.levelno == logging.INFO and "not available with DIARIZE_BACKEND=nemotron" in r.getMessage()]
     assert len(infos) == 1
     caplog.clear()
-    p.diarize(AUDIO, dict(RESULT), return_speaker_embeddings=True)
+    p.diarize(AUDIO, make_result(), return_speaker_embeddings=True)
     assert not [r for r in caplog.records if r.levelno == logging.INFO and "DIARIZE_BACKEND=nemotron" in r.getMessage()]
     assert [r for r in caplog.records if r.levelno == logging.DEBUG and "DIARIZE_BACKEND=nemotron" in r.getMessage()]
 
@@ -169,10 +175,10 @@ def test_nemotron_failure_is_flagged_by_default(fresh, monkeypatch):
     p = _fresh(fresh, monkeypatch, DIARIZE_BACKEND="nemotron")
     fake = FakeNemotron([ValueError("bad audio")])
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: fake)
-    result, embeddings = p.diarize(AUDIO, dict(RESULT))
+    result = p.diarize(AUDIO, make_result())
     assert len(fake.calls) == 1
-    assert result["_diarization"] == {"status": "failed", "error": "bad audio"}
-    assert embeddings is None
+    assert result.diarization_status == {"status": "failed", "error": "bad audio"}
+    assert result.speaker_embeddings is None
 
 
 def test_nemotron_failure_raises_in_fail_mode(fresh, monkeypatch):
@@ -180,16 +186,16 @@ def test_nemotron_failure_raises_in_fail_mode(fresh, monkeypatch):
     fake = FakeNemotron([ValueError("bad audio")])
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: fake)
     with pytest.raises(p.DiarizationError):
-        p.diarize(AUDIO, dict(RESULT))
+        p.diarize(AUDIO, make_result())
 
 
 def test_nemotron_does_not_retry_out_of_memory(fresh, monkeypatch):
     p = _fresh(fresh, monkeypatch, DIARIZE_BACKEND="nemotron")
     fake = FakeNemotron([RuntimeError("CUDA out of memory. Tried to allocate")])
     monkeypatch.setattr(p, "load_diarize_pipeline", lambda: fake)
-    result, _ = p.diarize(AUDIO, dict(RESULT))
+    result = p.diarize(AUDIO, make_result())
     assert len(fake.calls) == 1
-    assert result["_diarization"]["status"] == "failed"
+    assert result.diarization_status["status"] == "failed"
 
 
 # ------------------------------------------------------------ Nemotron adapter and loader
